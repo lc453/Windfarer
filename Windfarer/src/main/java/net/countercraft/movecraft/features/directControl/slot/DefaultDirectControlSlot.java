@@ -149,8 +149,8 @@ public class DefaultDirectControlSlot extends AbstractDirectControlSlot {
         result.put("shift_to_rise", this.shiftToRise);
         result.put("click_to_ascend_or_descend", this.clickToAscendOrDescend);
         result.put("require_pilot_tool_to_ascend_or_descend", this.requirePilotToolForAscendOrDescend);
-        result.put("bearing_delta", Math.toDegrees(this.rotationAngle));
-        result.put("rise_dive_angle", Math.toDegrees(this.riseDiveAngle));
+        result.put("bearing_delta", this.rotationAngle);
+        result.put("rise_dive_angle", this.riseDiveAngle);
         result.put("delta_y", this.ascendDescendDelta);
 
         return result;

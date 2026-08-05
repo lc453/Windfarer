@@ -227,6 +227,13 @@ public class AsyncManager extends BukkitRunnable {
             CruiseDirection direction = craft.getCruiseDirection().clone();
             int jumpDistance = 1 + (direction.isVertical() ? vertCruiseSkipBlocks : cruiseSkipBlocks);
 
+            if (craft.getCruiseCooldownMultiplier() != 1 && craft.getCruiseCooldownMultiplier() != 0) {
+                tickCoolDown *= craft.getCruiseCooldownMultiplier();
+            }
+
+            if (Math.abs(ticksElapsed) < tickCoolDown)
+                continue;
+
             // Direct control: Call controller and take over values if necessary
             if (craft instanceof PlayerCraft playerCraft) {
                 // TODO: Find a prettier way than ... this
@@ -242,13 +249,6 @@ public class AsyncManager extends BukkitRunnable {
                     }
                 }
             }
-
-            if (craft.getCruiseCooldownMultiplier() != 1 && craft.getCruiseCooldownMultiplier() != 0) {
-                tickCoolDown *= craft.getCruiseCooldownMultiplier();
-            }
-
-            if (Math.abs(ticksElapsed) < tickCoolDown)
-                continue;
 
             Movecraft.getInstance().getAsyncManager().cooldownCache.remove(craft);
 

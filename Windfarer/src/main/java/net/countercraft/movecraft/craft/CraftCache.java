@@ -97,7 +97,7 @@ public class CraftCache {
         // Very important: Cleanup first!
         this.cleanup();
 
-        return this.chunkMap.getOrDefault(chunkPos, null);
+        return this.chunkMap.getOrDefault(chunkPos, List.<CraftEntry>of());
     }
 
     // Returns all crafts that somehow contain this chunk in their hitbox; No guarantee on if the craft actually has a block there or not!

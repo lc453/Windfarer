@@ -94,6 +94,9 @@ public class StatusManager extends BukkitRunnable implements Listener {
                 if (percent * 100.0 < craft.getCraftProperties().get(PropertyKeys.OVERALL_SINK_PERCENT)) {
                     sinking = true;
                     sinkReason = CraftSinkEvent.SIMPLE_SINK_REASONS.DISPLACEMENT_LOSS;
+                    System.out.println("The percentage has passed below the threshold");
+                    System.out.println("Existing Blocks: " + nonNegligibleSolidBlocks);
+                    System.out.println("Original Blocks: " + craft.getOrigBlockCount());
                 }
             }
         }
@@ -101,6 +104,7 @@ public class StatusManager extends BukkitRunnable implements Listener {
         if (nonNegligibleBlocks == 0 && !sinking) {
             sinking = true;
             sinkReason = CraftSinkEvent.SIMPLE_SINK_REASONS.DISPLACEMENT_LOSS;
+            System.out.println("Somehow the craft has no blocks...");
         }
 
         // If the craft is disabled, play a sound and disable it.

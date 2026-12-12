@@ -125,7 +125,7 @@ public class Transformers {
             if (getter.get(PropertyKeys.BLOCKED_BY_WATER)) {
                 return false;
             }
-            getter.get(PropertyKeys.PASSTHROUGH_BLOCKS).addEnumSet(Tags.WATER);
+            // getter.get(PropertyKeys.PASSTHROUGH_BLOCKS).addEnumSet(Tags.WATER);
             return true;
         });
         // Add WATER to FORBIDDEN_HOVER_OVER_BLOCKS if not canHoverOverWater
@@ -133,7 +133,7 @@ public class Transformers {
             if (getter.get(PropertyKeys.CAN_HOVER_OVER_WATER)) {
                 return false;
             }
-            getter.get(PropertyKeys.FORBIDDEN_HOVER_OVER_BLOCKS).addEnumSet(Tags.WATER);
+            //getter.get(PropertyKeys.FORBIDDEN_HOVER_OVER_BLOCKS).addEnumSet(Tags.WATER);
             return true;
         });
         // Remove speed, sinkSpeed, cruiseSpeed, vertCruiseSpeed, perWorldSpeed, perWorldCruiseSpeed,

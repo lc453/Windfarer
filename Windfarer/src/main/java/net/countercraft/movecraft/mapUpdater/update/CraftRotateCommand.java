@@ -1,6 +1,7 @@
 package net.countercraft.movecraft.mapUpdater.update;
 
 import com.google.common.collect.Sets;
+import com.google.common.collect.Lists;
 import net.countercraft.movecraft.Movecraft;
 import net.countercraft.movecraft.MovecraftLocation;
 import net.countercraft.movecraft.MovecraftRotation;
@@ -23,6 +24,8 @@ import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Tag;
+import org.bukkit.block.data.Waterlogged;
+import org.bukkit.block.data.Levelled;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.*;
@@ -55,6 +58,7 @@ public class CraftRotateCommand extends UpdateCommand {
         }
         long time = System.nanoTime();
         final BlockSetProperty passthroughBlocks = new BlockSetProperty(craft.getCraftProperties().get(PropertyKeys.PASSTHROUGH_BLOCKS));
+        final BlockSetProperty disintegrateBlocks = new BlockSetProperty(craft.getCraftProperties().get(PropertyKeys.DISINTEGRATE_BLOCKS));
         if (craft instanceof SinkingCraft) {
             passthroughBlocks.addEnumSet(Tags.FLUID);
             passthroughBlocks.addTag(Tag.LEAVES);
@@ -72,7 +76,7 @@ public class CraftRotateCommand extends UpdateCommand {
             for (MovecraftLocation location : to) {
                 var toMoveBlock = location.toBukkit(craft.getWorld()).getBlock();
                 var data = toMoveBlock.getBlockData();
-                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
+                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock)) && !disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
                     craft.getPhaseBlocks().put(location.toBukkit(craft.getWorld()), data);
                 }
             }
@@ -165,11 +169,17 @@ public class CraftRotateCommand extends UpdateCommand {
                 Location bukkit = location.toBukkit(craft.getWorld());
                 var toMoveBlock = bukkit.getBlock();
                 var data = toMoveBlock.getBlockData();
-                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
+                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock)) && !disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
+                    if (data instanceof Waterlogged waterlog && waterlog.isWaterlogged() && (data instanceof Levelled levelled && levelled.getLevel() > 0)) {
+                        continue;
+                    }           
                     craft.getPhaseBlocks().put(bukkit, data);
                     handler.setBlockFast(bukkit, Material.AIR.createBlockData());
 
                 }
+            }
+            if (!craft.getCraftProperties().get(PropertyKeys.ALLOW_WATERLOGGED)){
+                dewaterlog();
             }
         } else {
             //translate the craft
@@ -196,6 +206,66 @@ public class CraftRotateCommand extends UpdateCommand {
                 new BitmapHitBox(this.craft.getHitBox())
         ));
     }
+    private void dewaterlog(){
+        final int minX = craft.getHitBox().getMinX();
+        final int maxX = craft.getHitBox().getMaxX();
+        final int minY = craft.getHitBox().getMinY();
+        final int maxY = craft.getHitBox().getMaxY();
+        final int minZ = craft.getHitBox().getMinZ();
+        final int maxZ = craft.getHitBox().getMaxZ();
+        final HitBox[] surfaces = {
+                new SolidHitBox(new MovecraftLocation(minX, minY, minZ), new MovecraftLocation(minX, maxY, maxZ)),
+                new SolidHitBox(new MovecraftLocation(minX, minY, minZ), new MovecraftLocation(maxX, maxY, minZ)),
+                new SolidHitBox(new MovecraftLocation(maxX, minY, maxZ), new MovecraftLocation(minX, maxY, maxZ)),
+                new SolidHitBox(new MovecraftLocation(maxX, minY, maxZ), new MovecraftLocation(maxX, maxY, minZ)),
+                new SolidHitBox(new MovecraftLocation(minX, minY, minZ), new MovecraftLocation(maxX, minY, maxZ))};
+        final MutableHitBox validExterior = new BitmapHitBox();
+        for (HitBox surface : surfaces) {
+            for(var location : surface){
+                if(!craft.getHitBox().contains(location)){
+                    validExterior.add(location);
+                }
+            }
+        }
+        var hull = hullSearch(validExterior);
+        for(var location : hull){
+            var block = location.toBukkit(craft.getWorld()).getBlock();
+            var data = block.getBlockData();
+            if(!(data instanceof Waterlogged)){
+                continue;
+            }
+            ((Waterlogged) data).setWaterlogged(false);
+            block.setBlockData(data);
+        }
+    }
+
+    @NotNull
+    private LinkedList<MovecraftLocation> hullSearch(MutableHitBox validExterior) {
+        var shifts = new MovecraftLocation[]{new MovecraftLocation(0,-1,0),
+                new MovecraftLocation(1,0,0),
+                new MovecraftLocation(-1,0,0),
+                new MovecraftLocation(0,0,1),
+                new MovecraftLocation(0,0,-1)};
+        var hull = new LinkedList<MovecraftLocation>();
+        var craftBox = craft.getHitBox();
+        Queue<MovecraftLocation> queue = Lists.newLinkedList(validExterior);
+        var visited = new BitmapHitBox(validExterior);
+        while (!queue.isEmpty()){
+            var top = queue.poll();
+            if(craftBox.contains(top)){
+                hull.add(top);
+            }
+            for(var shift : shifts){
+                var shifted = top.add(shift);
+                if(craftBox.inBounds(shifted) && visited.add(shifted)){
+                    queue.add(shifted);
+                }
+
+            }
+        }
+        return hull;
+    }
+
 
     private void sendSignEvents() {
         SignListener.INSTANCE.processSignTranslation(craft, true);

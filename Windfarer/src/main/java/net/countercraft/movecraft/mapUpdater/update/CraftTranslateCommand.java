@@ -21,6 +21,7 @@ import net.countercraft.movecraft.util.Tags;
 import net.countercraft.movecraft.util.hitboxes.*;
 import org.bukkit.*;
 import org.bukkit.block.data.Waterlogged;
+import org.bukkit.block.data.Levelled;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.*;
@@ -58,6 +59,8 @@ public class CraftTranslateCommand extends UpdateCommand {
         World oldWorld = craft.getWorld();
         final BlockSetProperty passthroughBlocks = new BlockSetProperty(
                 craft.getCraftProperties().get(PropertyKeys.PASSTHROUGH_BLOCKS));
+        final BlockSetProperty disintegrateBlocks = new BlockSetProperty(
+                craft.getCraftProperties().get(PropertyKeys.DISINTEGRATE_BLOCKS));
         if (craft instanceof SinkingCraft) {
             passthroughBlocks.addEnumSet(Tags.FLUID);
             passthroughBlocks.addTag(Tag.LEAVES);
@@ -80,7 +83,7 @@ public class CraftTranslateCommand extends UpdateCommand {
             for (MovecraftLocation location : to) {
                 var toMoveBlock = location.toBukkit(world).getBlock();
                 var data = toMoveBlock.getBlockData();
-                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
+                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock)) && !disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
                     craft.getPhaseBlocks().put(location.toBukkit(world), data);
                 }
             }
@@ -169,13 +172,18 @@ public class CraftTranslateCommand extends UpdateCommand {
                 Location bukkit = location.toBukkit(oldWorld);
                 var toMoveBlock = bukkit.getBlock();
                 var data = toMoveBlock.getBlockData();
-                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
+                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock)) && !disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
+                    if (data instanceof Waterlogged waterlog && waterlog.isWaterlogged() && (data instanceof Levelled levelled && levelled.getLevel() > 0)) {
+                        continue;
+                    }
                     craft.getPhaseBlocks().put(bukkit, data);
                     handler.setBlockFast(bukkit, Material.AIR.createBlockData());
 
                 }
             }
-//            waterlog();
+            if (!craft.getCraftProperties().get(PropertyKeys.ALLOW_WATERLOGGED)){
+                dewaterlog();
+            }
         }
         if (!craft.isNotProcessing())
             craft.setProcessing(false);
@@ -266,6 +274,39 @@ public class CraftTranslateCommand extends UpdateCommand {
                 continue;
             }
             ((Waterlogged) data).setWaterlogged(shouldFlood);
+            block.setBlockData(data);
+        }
+    }
+
+    private void dewaterlog(){
+        final int minX = craft.getHitBox().getMinX();
+        final int maxX = craft.getHitBox().getMaxX();
+        final int minY = craft.getHitBox().getMinY();
+        final int maxY = craft.getHitBox().getMaxY();
+        final int minZ = craft.getHitBox().getMinZ();
+        final int maxZ = craft.getHitBox().getMaxZ();
+        final HitBox[] surfaces = {
+                new SolidHitBox(new MovecraftLocation(minX, minY, minZ), new MovecraftLocation(minX, maxY, maxZ)),
+                new SolidHitBox(new MovecraftLocation(minX, minY, minZ), new MovecraftLocation(maxX, maxY, minZ)),
+                new SolidHitBox(new MovecraftLocation(maxX, minY, maxZ), new MovecraftLocation(minX, maxY, maxZ)),
+                new SolidHitBox(new MovecraftLocation(maxX, minY, maxZ), new MovecraftLocation(maxX, maxY, minZ)),
+                new SolidHitBox(new MovecraftLocation(minX, minY, minZ), new MovecraftLocation(maxX, minY, maxZ))};
+        final MutableHitBox validExterior = new BitmapHitBox();
+        for (HitBox surface : surfaces) {
+            for(var location : surface){
+                if(!craft.getHitBox().contains(location)){
+                    validExterior.add(location);
+                }
+            }
+        }
+        var hull = hullSearch(validExterior);
+        for(var location : hull){
+            var block = location.toBukkit(world).getBlock();
+            var data = block.getBlockData();
+            if(!(data instanceof Waterlogged)){
+                continue;
+            }
+            ((Waterlogged) data).setWaterlogged(false);
             block.setBlockData(data);
         }
     }

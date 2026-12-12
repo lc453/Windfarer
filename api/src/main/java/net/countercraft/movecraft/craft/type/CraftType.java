@@ -136,10 +136,12 @@ final public class CraftType {
     public static final NamespacedKey MOVE_ENTITIES = PropertyKeys.CAN_MOVE_ENTITIES.key();
     public static final NamespacedKey ONLY_MOVE_PLAYERS = PropertyKeys.ONLY_MOVE_PLAYERS.key();
     public static final NamespacedKey USE_GRAVITY = PropertyKeys.USE_GRAVITY.key();
+    public static final NamespacedKey ALLOW_WATERLOGGED = PropertyKeys.ALLOW_WATERLOGGED.key();
     public static final NamespacedKey HOVER_LIMIT = PropertyKeys.HOVER_LIMIT.key();
     public static final NamespacedKey HARVEST_BLOCKS = PropertyKeys.HARVEST_BLOCKS.key();
     public static final NamespacedKey HARVESTER_BLADE_BLOCKS = PropertyKeys.HARVESTER_BLADE_BLOCKS.key();
     public static final NamespacedKey PASSTHROUGH_BLOCKS = PropertyKeys.PASSTHROUGH_BLOCKS.key();
+    public static final NamespacedKey DISINTEGRATE_BLOCKS = PropertyKeys.DISINTEGRATE_BLOCKS.key();
     public static final NamespacedKey FORBIDDEN_HOVER_OVER_BLOCKS = PropertyKeys.FORBIDDEN_HOVER_OVER_BLOCKS.key();
     public static final NamespacedKey ALLOW_VERTICAL_TAKEOFF_AND_LANDING = PropertyKeys.ALLOW_VERTICAL_TAKEOFF_AND_LANDING.key();
     public static final NamespacedKey DYNAMIC_LAG_SPEED_FACTOR = PropertyKeys.DYNAMIC_LAG_SPEED_FACTOR.key();

@@ -46,6 +46,10 @@ public class FuelBurnRunnable implements Runnable {
             }
 
             if (FuelUtil.onlyBurnsFuelOnMovement(craft)) {
+                double fuelBurnRate = craft.getCraftProperties().get(PropertyKeys.INACTIVE_FUEL_BURN_RATE);
+                if (fuelBurnRate > 0.0D){
+                    WorldManager.INSTANCE.submit(new FuelBurnTask(craft, fuelBurnRate));
+                }
                 continue;
             }
 

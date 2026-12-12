@@ -189,6 +189,12 @@ public class TranslationTask extends FuelAwareAsyncTask {
                 if (harvesterBladeBlocks.size() > 0 && harvesterBladeBlocks.contains(tmpType)) {
                     blockObstructed = false;
                     harvestedBlocks.add(newLocation);
+                    // If the harvested block is below the water line, add water to phaseblocks
+                    int waterline = craft.getCraftProperties().get(PropertyKeys.STATIC_WATER_LEVEL, craft.getWorld());
+                    var waterData = Bukkit.createBlockData(Material.WATER);
+                    if (newLocation.getY() <= waterline && !craft.getCraftProperties().get(PropertyKeys.BLOCKED_BY_WATER)){
+                        craft.getPhaseBlocks().put(newLocation.toBukkit(craft.getWorld()), waterData);
+                    }
                 }
             }
 
@@ -796,6 +802,7 @@ public class TranslationTask extends FuelAwareAsyncTask {
                 dz -= oldHitBox.getZLength() + 1;
             }
         }
+        //CraftManager.getInstance().release(craft, CraftReleaseEvent.Reason.EMPTY, true);
 
         return true;
 

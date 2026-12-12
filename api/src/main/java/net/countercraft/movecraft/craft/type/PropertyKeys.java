@@ -61,6 +61,8 @@ public class PropertyKeys {
             register(PropertyKeyTypes.blockSetPropertyKey(key("harvester/harvester_blocks")).immutable());
     public static final PropertyKey<BlockSetProperty> PASSTHROUGH_BLOCKS =
             register(PropertyKeyTypes.blockSetPropertyKey(key("movement/passthrough_blocks")).immutable());
+    public static final PropertyKey<BlockSetProperty> DISINTEGRATE_BLOCKS =
+            register(PropertyKeyTypes.blockSetPropertyKey(key("movement/disintegrate_blocks")).immutable());
     public static final PropertyKey<BlockSetProperty> FORBIDDEN_HOVER_OVER_BLOCKS =
             register(PropertyKeyTypes.blockSetPropertyKey(key("constraints/movement/hover/forbidden_blocks")).immutable());
     public static final PropertyKey<BlockSetProperty> DYNAMIC_FLY_BLOCKS =
@@ -269,6 +271,10 @@ public class PropertyKeys {
     public static final PropertyKey<Boolean> USE_GRAVITY =
             register(PropertyKeyTypes.boolPropertyKey(
                     key("movement/gravity/enabled"), t -> false
+            ).immutable());
+    public static final PropertyKey<Boolean> ALLOW_WATERLOGGED =
+            register(PropertyKeyTypes.boolPropertyKey(
+                    key("constraints/allow_waterlogged"), t -> false
             ).immutable());
     public static final PropertyKey<Boolean> ALLOW_VERTICAL_TAKEOFF_AND_LANDING =
             register(PropertyKeyTypes.boolPropertyKey(

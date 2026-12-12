@@ -281,7 +281,8 @@ public class DetectionTask implements Supplier<Effect> {
         result = supplied.getLeft();
         Craft craft = supplied.getRight();
 
-        if (type.get(PropertyKeys.MUST_BE_SUBCRAFT) && !(craft instanceof SubCraft)) {
+        //if (type.get(PropertyKeys.MUST_BE_SUBCRAFT) && !(craft instanceof SubCraft)) {
+        if (type.get(PropertyKeys.MUST_BE_SUBCRAFT) && (parents == null)) {
             result = Result.failWithMessage(I18nSupport.getInternationalisedString("Detection - Must Be Subcraft"));
         }
 

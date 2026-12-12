@@ -28,9 +28,11 @@ import net.countercraft.movecraft.events.CraftSinkEvent;
 import net.countercraft.movecraft.events.TypesReloadedEvent;
 import net.countercraft.movecraft.exception.NonCancellableReleaseException;
 import net.countercraft.movecraft.features.status.StatusUpdateTask;
+import net.countercraft.movecraft.features.status.events.CraftStatusUpdateEvent;
 import net.countercraft.movecraft.localisation.I18nSupport;
 import net.countercraft.movecraft.processing.CachedMovecraftWorld;
 import net.countercraft.movecraft.processing.WorldManager;
+import net.countercraft.movecraft.processing.WorldManagerWorkers;
 import net.countercraft.movecraft.processing.effects.Effect;
 import net.countercraft.movecraft.processing.functions.CraftSupplier;
 import net.countercraft.movecraft.processing.tasks.UpdateFuelBurnersTask;
@@ -70,8 +72,34 @@ public class CraftManager implements Iterable<Craft>{
 
     public static void initialize(boolean loadCraftTypes) {
         instance = new CraftManager(loadCraftTypes);
+        instance.postTypeLoad();
     }
 
+    /**
+     * @return true if the craft was detected, but was neither added nor released yet
+     */
+    public boolean isInPostDetection(Craft craft) {
+        return craftsInPostDetection.contains(craft);
+    }
+
+    public void addCraftInPostDetection(Craft craft) {
+        craftsInPostDetection.add(craft);
+    }
+
+    private void postTypeLoad() {
+        TypeSafeCraftType.runTransformers(new LinkedList<>(loadedTypes));
+        Set<TypeSafeCraftType> validateList = new HashSet<>(loadedTypes);
+        TypeSafeCraftType.runValidators(validateList);
+        Set<String> toRemove = new HashSet<>();
+        for (Map.Entry<String, TypeSafeCraftType> entry : this.craftTypeMap.entrySet()) {
+            if (!loadedTypes.contains(entry.getValue())) {
+                toRemove.add(entry.getKey());
+            }
+        }
+        toRemove.forEach(this.craftTypeMap::remove);
+
+        loadedTypes.clear();
+    }
 
 
     /**
@@ -82,6 +110,7 @@ public class CraftManager implements Iterable<Craft>{
      *   leaks.
      */
     @NotNull private final Set<Craft> crafts = new ConcurrentSkipListSet<>(Comparator.comparingInt(Object::hashCode));
+    @NotNull private final Set<Craft> craftsInPostDetection = new ConcurrentSkipListSet<>(Comparator.comparingInt(Object::hashCode));
     /**
      * Map of players to their current craft.
      */
@@ -91,6 +120,8 @@ public class CraftManager implements Iterable<Craft>{
      * Set of all craft types on the server.
      */
     private final ConcurrentMap<String, TypeSafeCraftType> craftTypeMap = new ConcurrentHashMap<>();
+    // Temporary field for proper loading, dirty implementation until proper fix is implemented
+    private final Queue<TypeSafeCraftType> loadedTypes = new LinkedList<>();
 
 
     private CraftManager(boolean loadCraftTypes) {
@@ -124,8 +155,7 @@ public class CraftManager implements Iterable<Craft>{
 
         // Before we load everything, we calculate our dependency tree
         // Dependency tree based loading
-        Queue<File> queue = TypeDependency.buildLoadingQueue(files);
-        Queue<TypeSafeCraftType> loadedTypes = new LinkedList<>();
+        Queue<File> queue = TypeDependency.buildLoadingQueue(files, craftFileFolder.getAbsolutePath());
         while (!queue.isEmpty()) {
             File file = queue.poll();
             // Replaces \ with / at the end
@@ -147,17 +177,6 @@ public class CraftManager implements Iterable<Craft>{
                 loadedTypes.add(typeSafeCraftType);
             }
         }
-
-        TypeSafeCraftType.runTransformers(new LinkedList<>(loadedTypes));
-        Set<TypeSafeCraftType> validateList = new HashSet<>(loadedTypes);
-        TypeSafeCraftType.runValidators(validateList);
-        Set<String> toRemove = new HashSet<>();
-        for (Map.Entry<String, TypeSafeCraftType> entry : this.craftTypeMap.entrySet()) {
-            if (!loadedTypes.contains(entry.getValue())) {
-                toRemove.add(entry.getKey());
-            }
-        }
-        toRemove.forEach(this.craftTypeMap::remove);
     }
 
     private void registerType(final String id, final TypeSafeCraftType type, Consumer<TypeSafeCraftType> removeFromLoadListCallback) {
@@ -182,7 +201,7 @@ public class CraftManager implements Iterable<Craft>{
         // Install base types
         final String[] BASE_TYPES = new String[]{
                 "testtype.crafttype",
-                "airship.crafttype",
+                "Airship.crafttype",
                 "Airskiff.crafttype",
                 "BigAirskiff.crafttype",
                 "Elevator.crafttype",
@@ -197,7 +216,11 @@ public class CraftManager implements Iterable<Craft>{
 
         for (String filename : BASE_TYPES) {
             Movecraft.getInstance().getLogger().info("Installing base type <" + filename + ">...");
-            Movecraft.getInstance().saveResource("types/" + filename, false);
+            try {
+                Movecraft.getInstance().saveResource("types/" + filename, false);
+            } catch(IllegalArgumentException iae) {
+                Movecraft.getInstance().getLogger().warning("FAILED installing crafttype <" + filename + ">!");
+            }
         }
 
         Movecraft.getInstance().getLogger().info("Base type installation complete!");
@@ -229,13 +252,39 @@ public class CraftManager implements Iterable<Craft>{
                         @NotNull World world, @Nullable Entity pilot,
                         @NotNull Audience audience,
                         @NotNull Function<Craft, Effect> postDetection) {
-        WorldManager.INSTANCE.submitAndRunNow(new DetectionTask(
+        WorldManager.INSTANCE.submit(new DetectionTask(
                 startPoint, CachedMovecraftWorld.of(world),
                 type, supplier,
                 world, pilot,
                 audience,
                 postDetection
-        ));
+        ), WorldManagerWorkers.HIGH_PRIORITY);
+    }
+
+    public void detectSubcraft(@NotNull MovecraftLocation startPoint,
+                       @NotNull TypeSafeCraftType type, @NotNull CraftSupplier supplier,
+                       @NotNull World world, @Nullable Entity pilot,
+                       @NotNull Audience audience,
+                       @NotNull Function<Craft, Effect> postDetection) {
+        this.detectSubcraft(startPoint, type, supplier, world, pilot, audience, postDetection, null);
+    }
+
+    /**
+     * @param onFailure run if the detection fails, no matter why (never if it succeeds). Runs on the thread of the detection.
+     */
+    public void detectSubcraft(@NotNull MovecraftLocation startPoint,
+                       @NotNull TypeSafeCraftType type, @NotNull CraftSupplier supplier,
+                       @NotNull World world, @Nullable Entity pilot,
+                       @NotNull Audience audience,
+                       @NotNull Function<Craft, Effect> postDetection,
+                       @Nullable Runnable onFailure) {
+        WorldManager.INSTANCE.submit(new DetectionTask(
+                startPoint, CachedMovecraftWorld.of(world),
+                type, supplier,
+                world, pilot,
+                audience,
+                postDetection
+        ).withFailureCallback(onFailure), WorldManagerWorkers.HIGH_PRIORITY);
     }
 
     public void detect(@NotNull MovecraftLocation startPoint,
@@ -244,14 +293,14 @@ public class CraftManager implements Iterable<Craft>{
                        @NotNull Audience audience,
                        @NotNull Function<Craft, Effect> postDetection,
                        @Nullable Function<@Nullable Craft, Effect> alwaysRunAfter) {
-        WorldManager.INSTANCE.submitAndRunNow(new DetectionTask(
+        WorldManager.INSTANCE.submit(new DetectionTask(
                 startPoint, CachedMovecraftWorld.of(world),
                 type, supplier,
                 world, pilot,
                 audience,
                 postDetection,
                 alwaysRunAfter
-        ));
+        ), WorldManagerWorkers.HIGH_PRIORITY);
     }
 
     public void add(@NotNull Craft c) {
@@ -263,9 +312,12 @@ public class CraftManager implements Iterable<Craft>{
         }
 
         crafts.add(c);
+        craftsInPostDetection.remove(c);
 
         // Immediately fire the Status update to make moveblocks apply and to have up-to-date values
-        WorldManager.INSTANCE.submit(new StatusUpdateTask(c));
+        // The detection task already calculated this though, so we just throw the event
+        CraftStatusUpdateEvent event = new CraftStatusUpdateEvent(c);
+        event.callEvent();
     }
 
     public void sink(@NotNull Craft craft) {
@@ -298,7 +350,12 @@ public class CraftManager implements Iterable<Craft>{
     }
 
     public void removeCraft(final Craft craft) {
+        if (craft instanceof SubCraft subCraft) {
+            // Whatever way a subcraft ends: its blocks go back to its parent, which is unlocked then
+            subCraft.returnToParent();
+        }
         crafts.remove(craft);
+        craftsInPostDetection.remove(craft);
         CraftCache.removeCraft(craft);
         if (craft instanceof PlayerCraft)
             playerCrafts.remove(((PlayerCraft) craft).getPilotUUID());
@@ -326,8 +383,9 @@ public class CraftManager implements Iterable<Craft>{
         // Turn off furnaces
         // TODO: Not sure if this will work at all
         // TODO: FInd a prettier solution! THis is a pretty ugly workaround...
+        // TODO: Move releasing into it's own task!
         Bukkit.getScheduler().runTaskLater(Movecraft.getInstance(), () -> {
-            WorldManager.INSTANCE.submitAndRunNow(new UpdateFuelBurnersTask(craft, false));
+            WorldManager.INSTANCE.submit(new UpdateFuelBurnersTask(craft, false), WorldManagerWorkers.HIGH_PRIORITY);
         }, 10);
 
         if(craft.getHitBox().isEmpty())
@@ -537,4 +595,8 @@ public class CraftManager implements Iterable<Craft>{
         return overboards.getOrDefault(player, 0L);
     }
     //endregion
+
+    public boolean isStillAlive(final Craft craft) {
+        return this.crafts.contains(craft) || this.craftsInPostDetection.contains(craft);
+    }
 }

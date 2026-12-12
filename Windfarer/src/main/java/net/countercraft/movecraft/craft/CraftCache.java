@@ -6,6 +6,7 @@ import net.countercraft.movecraft.craft.datatag.CraftDataTagKey;
 import net.countercraft.movecraft.craft.datatag.CraftDataTagRegistry;
 import net.countercraft.movecraft.util.hitboxes.BitmapHitBox;
 import net.countercraft.movecraft.util.hitboxes.HitBox;
+import net.countercraft.movecraft.util.hitboxes.SynchronizedBitmapHitBox;
 import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
@@ -96,13 +97,13 @@ public class CraftCache implements Runnable {
             // First, remove all no longer existing lists
             // Then remove the references to this craft
             // CraftEntry can be compared to Craft; They are qual if the UUID is the same
-            setsOfCraft.removeIf(ref -> {
+            setsOfCraft.forEach(ref -> {
                 Set<UUID> uuidSet = ref.get();
                 if (uuidSet != null) {
                     uuidSet.remove(craft.getUUID());
                 }
-                return true;
             });
+            setsOfCraft.clear();
         }
     }
 
@@ -142,7 +143,14 @@ public class CraftCache implements Runnable {
                     if (craft == null)
                         continue;
 
-                    final HitBox hitBox = new BitmapHitBox(craft.getHitBox());
+                    final HitBox hitBox;
+                    if (Bukkit.isPrimaryThread() || craft.getHitBox() instanceof SynchronizedBitmapHitBox) {
+                        // Use it DIRECTLY
+                        hitBox = craft.getHitBox();
+                    } else {
+                        // Hitbox must be cloned in order to properly access it
+                        hitBox = new BitmapHitBox(craft.getHitBox());
+                    }
                     if (hitBox.isEmpty())
                         continue;
 

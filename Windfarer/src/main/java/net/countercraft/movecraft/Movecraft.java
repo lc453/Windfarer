@@ -40,12 +40,14 @@ import net.countercraft.movecraft.features.status.StatusSign;
 import net.countercraft.movecraft.listener.*;
 import net.countercraft.movecraft.localisation.I18nSupport;
 import net.countercraft.movecraft.mapUpdater.MapUpdateManager;
+import net.countercraft.movecraft.processing.CachedMovecraftWorld;
 import net.countercraft.movecraft.processing.WorldManager;
 import net.countercraft.movecraft.sign.*;
 import net.countercraft.movecraft.util.BukkitTeleport;
 import net.countercraft.movecraft.util.Tags;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.configuration.serialization.ConfigurationSerialization;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
@@ -74,10 +76,15 @@ public class Movecraft extends JavaPlugin {
     @Override
     public void onDisable() {
         shuttingDown = true;
+        // Release Windfarer's per-chunk plugin tickets before the plugin shuts down.
+        CachedMovecraftWorld.invalidateAll();
+        WorldManager.INSTANCE.setPlugin(null);
     }
 
     @Override
     public void onEnable() {
+        // Provide the API module with the plugin instance required for chunk tickets and main-thread callbacks.
+        WorldManager.INSTANCE.setPlugin(this);
         // FIRST: Register config serialization!
         ConfigurationSerialization.registerClass(ConfiguredSound.class, "Movecraft_ConfiguredSound");
         ConfigurationSerialization.registerClass(RequiredBlockEntry.class, "Movecraft_RequiredBlockEntry");
@@ -105,6 +112,16 @@ public class Movecraft extends JavaPlugin {
 
         Settings.maxElapsedTimeForWorldChanges = getConfig().getLong("MaxElapsedTimeForWorldChanges", Settings.maxElapsedTimeForWorldChanges);
         Settings.maxElapsedTimeForSyncTaskProcessing = getConfig().getLong("MaxElapsedTimeForSyncTasks", Settings.maxElapsedTimeForSyncTaskProcessing);
+
+        boolean configFound = getConfig().contains("AlwaysMovedEntities");
+        if (configFound) {
+            Set<NamespacedKey> alwaysMovedEntities = new HashSet<>();
+            for (String s : getConfig().getStringList("AlwaysMovedEntities")) {
+                NamespacedKey key = NamespacedKey.fromString(s);
+                alwaysMovedEntities.add(key);
+            }
+            Settings.alwaysMovedEntities = alwaysMovedEntities;
+        }
 
         String[] localisations = {"en", "cz", "nl", "fr"};
         for (String s : localisations) {

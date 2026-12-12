@@ -30,6 +30,7 @@ import net.countercraft.movecraft.events.CraftSinkEvent;
 import net.countercraft.movecraft.events.CraftStopCruiseEvent;
 import net.countercraft.movecraft.events.CraftTeleportEntityEvent;
 import net.countercraft.movecraft.localisation.I18nSupport;
+import net.countercraft.movecraft.mapUpdater.update.CraftOriginUpdateCommand;
 import net.countercraft.movecraft.mapUpdater.update.CraftRotateCommand;
 import net.countercraft.movecraft.mapUpdater.update.EntityUpdateCommand;
 import net.countercraft.movecraft.mapUpdater.update.UpdateCommand;
@@ -37,27 +38,32 @@ import net.countercraft.movecraft.util.MathUtils;
 import net.countercraft.movecraft.util.NamespacedIDUtil;
 import net.countercraft.movecraft.util.hitboxes.BitmapHitBox;
 import net.countercraft.movecraft.util.hitboxes.MutableHitBox;
+import net.countercraft.movecraft.util.hitboxes.SynchronizedBitmapHitBox;
 import net.kyori.adventure.text.Component;
 import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.entity.*;
 import org.bukkit.util.Vector;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.function.BiConsumer;
 
 import static net.countercraft.movecraft.util.MathUtils.withinWorldBorder;
 
 public class RotationTask extends FuelAwareAsyncTask {
-    private final MovecraftLocation originPoint;
+    private MovecraftLocation originPoint;
+    private final MovecraftLocation requestedOriginOffset;
     private final MovecraftRotation rotation;
-    private final World w;
+    private World w;
     private final boolean isSubCraft;
     private boolean failed = false;
     private String failMessage;
     //private final MovecraftLocation[] blockList;    // used to be final, not sure why. Changed by Mark / Loraxe42
-    private Set<UpdateCommand> updates = new HashSet<>();
+    // Insertion ordered: Updates are applied in the order they were added
+    private Set<UpdateCommand> updates = new LinkedHashSet<>();
     protected BiConsumer<Craft, MovecraftRotation> rotationProcessor = (craft, rotation) -> {
         if (craft.getCruising()) {
             CruiseDirection direction = craft.getCruiseDirection();
@@ -66,10 +72,10 @@ public class RotationTask extends FuelAwareAsyncTask {
         }
     };
 
-    private final MutableHitBox oldHitBox;
-    private final MutableHitBox newHitBox;
-    private final MutableHitBox oldFluidList;
-    private final MutableHitBox newFluidList;
+    private MutableHitBox oldHitBox;
+    private MutableHitBox newHitBox;
+    private MutableHitBox oldFluidList;
+    private MutableHitBox newFluidList;
 
     public RotationTask(Craft c, MovecraftLocation originPoint, MovecraftRotation rotation, World w, boolean isSubCraft) {
         this(c, originPoint, rotation, w, isSubCraft, null);
@@ -78,13 +84,14 @@ public class RotationTask extends FuelAwareAsyncTask {
     public RotationTask(Craft c, MovecraftLocation originPoint, MovecraftRotation rotation, World w, boolean isSubCraft, BiConsumer<Craft, MovecraftRotation> rotationProcessor) {
         super(c);
         this.originPoint = originPoint;
+        this.requestedOriginOffset = originPoint.subtract(c.getCraftOrigin());
         this.rotation = rotation;
         this.w = w;
         this.isSubCraft = isSubCraft;
-        this.newHitBox = new BitmapHitBox();
+        this.newHitBox = new SynchronizedBitmapHitBox();
         this.oldHitBox = new BitmapHitBox(c.getHitBox());
         this.oldFluidList = new BitmapHitBox(c.getFluidLocations());
-        this.newFluidList = new BitmapHitBox(c.getFluidLocations());
+        this.newFluidList = new SynchronizedBitmapHitBox(c.getFluidLocations());
         if (rotationProcessor != null) {
             this.rotationProcessor = rotationProcessor;
         }
@@ -100,11 +107,20 @@ public class RotationTask extends FuelAwareAsyncTask {
 
     @Override
     protected void execute() {
+        // Tasks may wait in AsyncManager's per-craft queue. Rebuild the snapshot only
+        // after the lock is acquired, and keep the requested pivot relative to the
+        // craft origin so a preceding translation does not leave it behind in the world.
+        this.originPoint = craft.getCraftOrigin().add(requestedOriginOffset);
+        this.w = craft.getWorld();
+        this.oldHitBox = new BitmapHitBox(craft.getHitBox());
+        this.newHitBox = new SynchronizedBitmapHitBox();
+        this.oldFluidList = new BitmapHitBox(craft.getFluidLocations());
+        this.newFluidList = new SynchronizedBitmapHitBox(craft.getFluidLocations());
 
         if(oldHitBox.isEmpty())
             return;
 
-        if (getCraft().getDisabled() && !(craft instanceof SinkingCraft)) {
+        if (getCraft().getDisabled() && !canRotateWhileDisabled()) {
             failed = true;
             failMessage = I18nSupport.getInternationalisedString("Translation - Failed Craft Is Disabled");
         }
@@ -155,9 +171,6 @@ public class RotationTask extends FuelAwareAsyncTask {
         }
 
         if (failed) {
-            if (this.isSubCraft && parentCraft != getCraft()) {
-                parentCraft.setProcessing(false);
-            }
             return;
         }
 
@@ -180,19 +193,11 @@ public class RotationTask extends FuelAwareAsyncTask {
             parentCraft.getFluidLocations().addAll(newFluidList);
         }
 
-        // Rotates the craft's tracked locations, and all parent craft's.
+        // Rotates the craft's origin and tracked locations. This is part of the updates, not done right now: The
+        // result of this task is dropped if the craft's states were reset meanwhile, then nothing must have changed.
         MovecraftLocation oldOrigin = craft.getCraftOrigin();
         MovecraftLocation vectorRotated = MathUtils.rotateVec(rotation, oldOrigin.subtract(originPoint));
-        craft.setDataTag(Craft.CRAFT_ORIGIN, originPoint.add(vectorRotated));
-        Craft temp = craft;
-        // recursion through all subcrafts is not necessary as the trackedlocations are transferred to the subcraft
-        //do {
-            for (Set<TrackedLocation> locations : temp.getTrackedLocations().values()) {
-                for (TrackedLocation location : locations) {
-                    location.rotate(rotation);
-                }
-            }
-        //} while (temp instanceof SubCraft && (temp = ((SubCraft) temp).getParent()) != null);
+        updates.add(new CraftOriginUpdateCommand(craft, originPoint.add(vectorRotated), rotation));
 
         updates.add(new CraftRotateCommand(getCraft(),originPoint, rotation));
         //rotate entities in the craft
@@ -262,10 +267,30 @@ public class RotationTask extends FuelAwareAsyncTask {
         }
     }
 
+    /**
+     * @return true if the craft may rotate although it is disabled
+     */
+    protected boolean canRotateWhileDisabled() {
+        return false;
+    }
+
+    /**
+     * @return true if entities on the craft are rotated along with it
+     */
+    protected boolean shouldRotateEntities() {
+        return craft.getCraftProperties().get(PropertyKeys.CAN_MOVE_ENTITIES);
+    }
+
+    /**
+     * @return true if the given entity is not rotated along with the craft
+     */
+    protected boolean isEntityExcluded(@NotNull Entity entity) {
+        return craft.getCraftProperties().get(PropertyKeys.ONLY_MOVE_PLAYERS)
+                && !Settings.alwaysMovedEntities.contains(entity.getType().getKey());
+    }
+
     private void rotateEntitiesOnCraft(Location tOP) {
-        if (!craft.getCraftProperties().get(PropertyKeys.CAN_MOVE_ENTITIES)
-                || (craft instanceof SinkingCraft
-                && craft.getCraftProperties().get(PropertyKeys.ONLY_MOVE_PLAYERS))) {
+        if (!shouldRotateEntities()) {
             return;
         }
 
@@ -281,9 +306,7 @@ public class RotationTask extends FuelAwareAsyncTask {
                 oldHitBox.getYLength() / 2.0 + 2,
                 oldHitBox.getZLength() / 2.0 + 1)) {
 
-            if (craft.getCraftProperties().get(PropertyKeys.ONLY_MOVE_PLAYERS)
-                    && (!Settings.alwaysMovedEntities.contains(entity.getType().getKey())
-                    || craft instanceof SinkingCraft)) {
+            if (isEntityExcluded(entity)) {
                 continue;
             }// Player is onboard this craft
 

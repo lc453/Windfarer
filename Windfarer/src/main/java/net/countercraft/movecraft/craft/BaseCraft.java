@@ -1,14 +1,17 @@
 package net.countercraft.movecraft.craft;
 
 import net.countercraft.movecraft.*;
+import net.countercraft.movecraft.async.MovementCompletion;
 import net.countercraft.movecraft.async.rotation.RotationTask;
 import net.countercraft.movecraft.async.translation.TranslationTask;
 import net.countercraft.movecraft.config.Settings;
 import net.countercraft.movecraft.craft.datatag.CraftDataTagContainer;
 import net.countercraft.movecraft.craft.datatag.CraftDataTagKey;
+import net.countercraft.movecraft.craft.state.CraftStateTracker;
 import net.countercraft.movecraft.craft.type.*;
 import net.countercraft.movecraft.craft.type.property.BlockSetProperty;
 import net.countercraft.movecraft.craft.type.property.NamespacedKeyToDoubleProperty;
+import net.countercraft.movecraft.events.CraftChangeDisabledStatusEvent;
 import net.countercraft.movecraft.events.CraftSetAudienceEvent;
 import net.countercraft.movecraft.events.CraftStartCruiseEvent;
 import net.countercraft.movecraft.events.CraftStopCruiseEvent;
@@ -19,10 +22,7 @@ import net.countercraft.movecraft.processing.WorldManager;
 import net.countercraft.movecraft.util.Counter;
 import net.countercraft.movecraft.util.Tags;
 import net.countercraft.movecraft.util.TimingData;
-import net.countercraft.movecraft.util.hitboxes.BitmapHitBox;
-import net.countercraft.movecraft.util.hitboxes.HitBox;
-import net.countercraft.movecraft.util.hitboxes.MutableHitBox;
-import net.countercraft.movecraft.util.hitboxes.SetHitBox;
+import net.countercraft.movecraft.util.hitboxes.*;
 import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
@@ -41,6 +41,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.logging.Level;
 
@@ -53,14 +54,14 @@ public abstract class BaseCraft implements Craft {
     @NotNull
     protected final MutableHitBox collapsedHitBox;
     @NotNull
-    private final AtomicBoolean processing = new AtomicBoolean();
+    private final CraftStateTracker stateTracker = new CraftStateTracker();
     private final long origPilotTime;
     @NotNull
     private final Map<Location, BlockData> phaseBlocks = new HashMap<>();
     @NotNull
     protected volatile HitBox hitBox;
     @NotNull
-    protected MutableHitBox fluidLocations;
+    protected volatile MutableHitBox fluidLocations;
     @NotNull
     protected World w;
     @NotNull TimingData stats = new TimingData();
@@ -101,9 +102,9 @@ public abstract class BaseCraft implements Craft {
         Hidden.uuidToCraft.put(uuid, this);
         this.craftProperties = type.createCraftProperties(this);
         this.w = world;
-        hitBox = new BitmapHitBox();
-        collapsedHitBox = new BitmapHitBox();
-        fluidLocations = new BitmapHitBox();
+        hitBox = new SynchronizedBitmapHitBox();
+        collapsedHitBox = new SynchronizedBitmapHitBox();
+        fluidLocations = new SynchronizedBitmapHitBox();
         lastCruiseUpdate = System.currentTimeMillis();
         cruising = false;
         disabled = false;
@@ -113,12 +114,28 @@ public abstract class BaseCraft implements Craft {
     }
 
 
-    public boolean isNotProcessing() {
-        return !processing.get();
+    @NotNull
+    @Override
+    public CraftStateTracker getStateTracker() {
+        return this.stateTracker;
     }
 
+    @Override
+    @Deprecated(forRemoval = true)
+    public boolean isNotProcessing() {
+        return this.stateTracker.isIdle();
+    }
+
+    @Override
+    @Deprecated(forRemoval = true)
     public void setProcessing(boolean processing) {
-        this.processing.set(processing);
+        this.stateTracker.setLegacyProcessing(processing);
+    }
+
+    @Override
+    @Deprecated(forRemoval = true)
+    public boolean setProcessingActiveIfAvailable() {
+        return this.stateTracker.tryAcquireLegacyProcessing();
     }
 
     @NotNull
@@ -127,7 +144,9 @@ public abstract class BaseCraft implements Craft {
     }
 
     public void setHitBox(@NotNull HitBox hitBox) {
-        this.hitBox = hitBox;
+        // The hitbox is read from several threads (main thread, async tasks, status task),
+        // so only thread-safe instances are published. Everything else is copied.
+        this.hitBox = hitBox instanceof SynchronizedBitmapHitBox ? hitBox : new SynchronizedBitmapHitBox(hitBox);
     }
 
     @NotNull
@@ -211,15 +230,47 @@ public abstract class BaseCraft implements Craft {
             if (!getCraftProperties().get(PropertyKeys.ALLOW_VERTICAL_MOVEMENT))
                 dy = 0;
         }
-        if (dx == 0 && dy == 0 && dz == 0 && world.equals(w))
+        if (dx == 0 && dy == 0 && dz == 0 && world.equals(w)) {
+            MovementCompletion.movementFinished(this);
             return;
+        }
 
         if (!getCraftProperties().get(PropertyKeys.ALLOW_VERTICAL_TAKEOFF_AND_LANDING)
                 && dy != 0 && dx == 0 && dz == 0
-                && !(this instanceof SinkingCraft))
+                && !(this instanceof SinkingCraft)) {
+            MovementCompletion.movementFinished(this);
             return;
+        }
 
-        Movecraft.getInstance().getAsyncManager().submitTask(new TranslationTask(this, world, dx, dy, dz), this);
+        final boolean relativeToCurrentWorld = world.equals(w);
+        final World targetWorld = world;
+        final int targetDx = dx;
+        final int targetDy = dy;
+        final int targetDz = dz;
+        Movecraft.getInstance().getAsyncManager().submitTask(
+                () -> createTranslationTask(
+                        relativeToCurrentWorld ? getWorld() : targetWorld,
+                        targetDx,
+                        targetDy,
+                        targetDz,
+                        relativeToCurrentWorld
+                ),
+                this
+        );
+    }
+
+    @Override
+    @Deprecated(forRemoval = true)
+    @NotNull
+    public TranslationTask createTranslationTask(@NotNull World world, int dx, int dy, int dz, boolean followCraftWorld) {
+        return new TranslationTask(this, world, dx, dy, dz, followCraftWorld);
+    }
+
+    @Override
+    @Deprecated(forRemoval = true)
+    @NotNull
+    public RotationTask createRotationTask(@NotNull MovecraftRotation rotation, @NotNull MovecraftLocation originPoint, boolean isSubCraft, BiConsumer<Craft, MovecraftRotation> rotationProcessor) {
+        return new RotationTask(this, originPoint, rotation, getWorld(), isSubCraft, rotationProcessor);
     }
 
     // TODO: replace with RotationController!
@@ -230,13 +281,21 @@ public abstract class BaseCraft implements Craft {
             return false;
         }
         setLastRotateTime(System.nanoTime());
-        Movecraft.getInstance().getAsyncManager().submitTask(new RotationTask(this, originPoint, rotation, getWorld(), rotationProcessor), this);
+        final MovecraftLocation originOffset = originPoint.subtract(getCraftOrigin());
+        Movecraft.getInstance().getAsyncManager().submitTask(
+                () -> createRotationTask(rotation, getCraftOrigin().add(originOffset), false, rotationProcessor),
+                this
+        );
         return true;
     }
 
     @Override
     public boolean rotate(MovecraftRotation rotation, MovecraftLocation originPoint, boolean isSubCraft, BiConsumer<Craft, MovecraftRotation> rotationProcessor) {
-        Movecraft.getInstance().getAsyncManager().submitTask(new RotationTask(this, originPoint, rotation, getWorld(), isSubCraft, rotationProcessor), this);
+        final MovecraftLocation originOffset = originPoint.subtract(getCraftOrigin());
+        Movecraft.getInstance().getAsyncManager().submitTask(
+                () -> createRotationTask(rotation, getCraftOrigin().add(originOffset), isSubCraft, rotationProcessor),
+                this
+        );
         return true;
     }
 
@@ -303,6 +362,12 @@ public abstract class BaseCraft implements Craft {
 
     @Override
     public void setDisabled(boolean disabled) {
+        if (disabled != this.disabled) {
+            CraftChangeDisabledStatusEvent event = new CraftChangeDisabledStatusEvent(this, this.disabled, disabled);
+            if (!event.callEvent()) {
+                return;
+            }
+        }
         this.disabled = disabled;
     }
 
@@ -543,6 +608,8 @@ public abstract class BaseCraft implements Craft {
         //TODO: Remove this temporary system in favor of passthrough blocks
         // Find the waterline from the surrounding terrain or from the static level in the craft type
         // DONE: Use waterlevel of the world instead?
+        // Read the volatile reference only once, otherwise the bounds below could come from different hitboxes
+        final HitBox hitBox = this.hitBox;
         if (getCraftProperties().hasInSelfOrAnyParent(PropertyKeys.STATIC_WATER_LEVEL, true) || hitBox.isEmpty()) {
             return getCraftProperties().get(PropertyKeys.STATIC_WATER_LEVEL, this.getMovecraftWorld());
         }
@@ -626,7 +693,8 @@ public abstract class BaseCraft implements Craft {
 
     @Override
     public void setFluidLocations(@NotNull MutableHitBox fluidLocations) {
-        this.fluidLocations = fluidLocations;
+        // Same reasoning as in setHitBox: only publish thread-safe instances
+        this.fluidLocations = fluidLocations instanceof SynchronizedBitmapHitBox ? fluidLocations : new SynchronizedBitmapHitBox(fluidLocations);
     }
 
     @Override

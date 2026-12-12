@@ -81,10 +81,9 @@ public class CraftTranslateCommand extends UpdateCommand {
             final Set<MovecraftLocation> to = Sets.difference(craft.getHitBox().asSet(), originalLocations.asSet());
             //place phased blocks
             for (MovecraftLocation location : to) {
-                var toMoveBlock = location.toBukkit(craft.getWorld()).getBlock();
-                var data = toMoveBlock.getBlockData();
-                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
-                    if (disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))){
+                var data = location.toBukkit(world).getBlock().getBlockData();
+                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(data))) {
+                    if (disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(data))){
                         if (!craft.getCraftProperties().get(PropertyKeys.BLOCKED_BY_WATER) && (location.getY() <= craft.getCraftProperties().get(PropertyKeys.STATIC_WATER_LEVEL, world))){
                             craft.getPhaseBlocks().put(location.toBukkit(world), Material.WATER.createBlockData());
                         }
@@ -130,16 +129,14 @@ public class CraftTranslateCommand extends UpdateCommand {
 
             final WorldHandler handler = Movecraft.getInstance().getWorldHandler();
             for (MovecraftLocation location : failed) {
-                var toMoveBlock = location.toBukkit(craft.getWorld()).getBlock();
-                var data = toMoveBlock.getBlockData();
-                if (!passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock)))
+                var data = location.toBukkit(world).getBlock().getBlockData();
+                if (!passthroughBlocks.contains(NamespacedIDUtil.getBlockID(data)))
                     continue;
-                if (disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
+                if (disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(data))) {
                     if (!craft.getCraftProperties().get(PropertyKeys.BLOCKED_BY_WATER) && (location.getY() <= craft.getCraftProperties().get(PropertyKeys.STATIC_WATER_LEVEL, world))){
                         craft.getPhaseBlocks().put(location.toBukkit(world), Material.WATER.createBlockData());
                     }
                     continue;
-                }
 
                 craft.getPhaseBlocks().put(location.toBukkit(world), data);
             }
@@ -182,10 +179,9 @@ public class CraftTranslateCommand extends UpdateCommand {
 
             for (MovecraftLocation location : failed) {
                 Location bukkit = location.toBukkit(oldWorld);
-                var toMoveBlock = location.toBukkit(craft.getWorld()).getBlock();
-                var data = toMoveBlock.getBlockData();
-                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
-                    if (disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))){
+                var data = bukkit.getBlock().getBlockData();
+                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(data))) {
+                    if (disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(data))){
                         if (!craft.getCraftProperties().get(PropertyKeys.BLOCKED_BY_WATER) && (location.getY() <= craft.getCraftProperties().get(PropertyKeys.STATIC_WATER_LEVEL, world))){
                             craft.getPhaseBlocks().put(location.toBukkit(world), Material.WATER.createBlockData());
                         }
@@ -200,8 +196,6 @@ public class CraftTranslateCommand extends UpdateCommand {
                 dewaterlog();
             }
         }
-        if (!craft.isNotProcessing())
-            craft.setProcessing(false);
         time = System.nanoTime() - time;
         if(Settings.Debug)
             logger.info("Total time: " + (time / 1e6) + " milliseconds. Moving with cooldown of " + craft.getTickCooldown() + ". Speed of: " + String.format("%.2f", craft.getSpeed()) + ". Displacement of: " + displacement);
@@ -218,7 +212,7 @@ public class CraftTranslateCommand extends UpdateCommand {
                 displacement.getX(),
                 displacement.getY(),
                 displacement.getZ(),
-                new BitmapHitBox(this.craft.getHitBox())
+                new SynchronizedBitmapHitBox(this.craft.getHitBox())
         ));
     }
 

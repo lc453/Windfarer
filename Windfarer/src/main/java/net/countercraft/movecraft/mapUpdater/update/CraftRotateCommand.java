@@ -74,10 +74,9 @@ public class CraftRotateCommand extends UpdateCommand {
             final Set<MovecraftLocation> to = Sets.difference(craft.getHitBox().asSet(), originalLocations.asSet());
 
             for (MovecraftLocation location : to) {
-                var toMoveBlock = location.toBukkit(craft.getWorld()).getBlock();
-                var data = toMoveBlock.getBlockData();
-                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
-                    if (disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))){
+                var data = location.toBukkit(craft.getWorld()).getBlock().getBlockData();
+                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(data))) {
+                    if (disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(data))){
                         if (!craft.getCraftProperties().get(PropertyKeys.BLOCKED_BY_WATER) && (location.getY() <= craft.getCraftProperties().get(PropertyKeys.STATIC_WATER_LEVEL, craft.getWorld()))){
                             craft.getPhaseBlocks().put(location.toBukkit(craft.getWorld()), Material.WATER.createBlockData());
                         }
@@ -138,9 +137,14 @@ public class CraftRotateCommand extends UpdateCommand {
 
             final WorldHandler handler = Movecraft.getInstance().getWorldHandler();
             for (MovecraftLocation location : Sets.difference(invertedHitBox, exterior.asSet())) {
-                var toMoveBlock = location.toBukkit(craft.getWorld()).getBlock();
-                var data = toMoveBlock.getBlockData();
-                if (!passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
+                var data = location.toBukkit(craft.getWorld()).getBlock().getBlockData();
+                if (!passthroughBlocks.contains(NamespacedIDUtil.getBlockID(data))) {
+                    continue;
+                }
+                if (disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(data))) {
+                    if (!craft.getCraftProperties().get(PropertyKeys.BLOCKED_BY_WATER) && (location.getY() <= craft.getCraftProperties().get(PropertyKeys.STATIC_WATER_LEVEL, craft.getWorld()))){
+                        craft.getPhaseBlocks().put(location.toBukkit(craft.getWorld()), Material.WATER.createBlockData());
+                    }
                     continue;
                 }
                 if (disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
@@ -179,10 +183,9 @@ public class CraftRotateCommand extends UpdateCommand {
 
             for (MovecraftLocation location : interior) {
                 Location bukkit = location.toBukkit(craft.getWorld());
-                var toMoveBlock = location.toBukkit(craft.getWorld()).getBlock();
-                var data = toMoveBlock.getBlockData();
-                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
-                    if (disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))){
+                var data = bukkit.getBlock().getBlockData();
+                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(data))) {
+                    if (disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(data))){
                         if (!craft.getCraftProperties().get(PropertyKeys.BLOCKED_BY_WATER) && (location.getY() <= craft.getCraftProperties().get(PropertyKeys.STATIC_WATER_LEVEL, craft.getWorld()))){
                             craft.getPhaseBlocks().put(location.toBukkit(craft.getWorld()), Material.WATER.createBlockData());
                         }
@@ -204,8 +207,6 @@ public class CraftRotateCommand extends UpdateCommand {
             sendSignEvents();
         }
 
-        if (!craft.isNotProcessing())
-            craft.setProcessing(false);
         time = System.nanoTime() - time;
         if (Settings.Debug)
             logger.info("Total time: " + (time / 1e6) + " milliseconds. Moving with cooldown of " + craft.getTickCooldown() + ". Speed of: " + String.format("%.2f", craft.getSpeed()));
@@ -218,8 +219,68 @@ public class CraftRotateCommand extends UpdateCommand {
                 0,
                 0,
                 0,
-                new BitmapHitBox(this.craft.getHitBox())
+                new SynchronizedBitmapHitBox(this.craft.getHitBox())
         ));
+    }
+    
+    private void dewaterlog(){
+        final int minX = craft.getHitBox().getMinX();
+        final int maxX = craft.getHitBox().getMaxX();
+        final int minY = craft.getHitBox().getMinY();
+        final int maxY = craft.getHitBox().getMaxY();
+        final int minZ = craft.getHitBox().getMinZ();
+        final int maxZ = craft.getHitBox().getMaxZ();
+        final HitBox[] surfaces = {
+                new SolidHitBox(new MovecraftLocation(minX, minY, minZ), new MovecraftLocation(minX, maxY, maxZ)),
+                new SolidHitBox(new MovecraftLocation(minX, minY, minZ), new MovecraftLocation(maxX, maxY, minZ)),
+                new SolidHitBox(new MovecraftLocation(maxX, minY, maxZ), new MovecraftLocation(minX, maxY, maxZ)),
+                new SolidHitBox(new MovecraftLocation(maxX, minY, maxZ), new MovecraftLocation(maxX, maxY, minZ)),
+                new SolidHitBox(new MovecraftLocation(minX, minY, minZ), new MovecraftLocation(maxX, minY, maxZ))};
+        final MutableHitBox validExterior = new BitmapHitBox();
+        for (HitBox surface : surfaces) {
+            for(var location : surface){
+                if(!craft.getHitBox().contains(location)){
+                    validExterior.add(location);
+                }
+            }
+        }
+        var hull = hullSearch(validExterior);
+        for(var location : hull){
+            var block = location.toBukkit(craft.getWorld()).getBlock();
+            var data = block.getBlockData();
+            if(!(data instanceof Waterlogged)){
+                continue;
+            }
+            ((Waterlogged) data).setWaterlogged(false);
+            block.setBlockData(data);
+        }
+    }
+
+    @NotNull
+    private LinkedList<MovecraftLocation> hullSearch(MutableHitBox validExterior) {
+        var shifts = new MovecraftLocation[]{new MovecraftLocation(0,-1,0),
+                new MovecraftLocation(1,0,0),
+                new MovecraftLocation(-1,0,0),
+                new MovecraftLocation(0,0,1),
+                new MovecraftLocation(0,0,-1)};
+        var hull = new LinkedList<MovecraftLocation>();
+        var craftBox = craft.getHitBox();
+        Queue<MovecraftLocation> queue = Lists.newLinkedList(validExterior);
+        var visited = new BitmapHitBox(validExterior);
+        while (!queue.isEmpty()){
+            var top = queue.poll();
+            if(craftBox.contains(top)){
+                hull.add(top);
+            }
+            for(var shift : shifts){
+                var shifted = top.add(shift);
+                if(craftBox.inBounds(shifted) && visited.add(shifted)){
+                    queue.add(shifted);
+                }
+
+            }
+        }
+        return hull;
     }
     
     private void dewaterlog(){

@@ -21,12 +21,17 @@ import net.countercraft.movecraft.MovecraftLocation;
 import net.countercraft.movecraft.config.Settings;
 import net.countercraft.movecraft.craft.Craft;
 import net.countercraft.movecraft.craft.CraftCache;
+import net.countercraft.movecraft.craft.state.CraftState;
+import net.countercraft.movecraft.craft.state.CraftStateHandle;
+import net.countercraft.movecraft.craft.state.CraftStateTracker;
 import net.countercraft.movecraft.craft.CraftManager;
 import net.countercraft.movecraft.craft.PilotedCraft;
 import net.countercraft.movecraft.craft.type.PropertyKeys;
 import net.countercraft.movecraft.util.MathUtils;
 import net.countercraft.movecraft.util.Tags;
 import net.countercraft.movecraft.util.hitboxes.BitmapHitBox;
+import net.countercraft.movecraft.util.hitboxes.MutableHitBox;
+import net.countercraft.movecraft.util.hitboxes.SetHitBox;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
@@ -109,7 +114,7 @@ public class BlockListener implements Listener {
         Optional<Craft> optCraft = CraftCache.getCraftAt(location.getWorld(), loc);
         if (optCraft.isPresent()) {
             final Craft craft = optCraft.get();
-            if (craft.isNotProcessing())
+            if (!craft.getStateTracker().isMoving())
                 return;
 
             e.setCancelled(true);
@@ -135,7 +140,7 @@ public class BlockListener implements Listener {
         Optional<Craft> optCraft = CraftCache.getCraftAt(location.getWorld(), loc);
         if (optCraft.isPresent()) {
             final Craft craft = optCraft.get();
-            if (craft.isNotProcessing())
+            if (!craft.getStateTracker().isMoving())
                 return;
 
             e.setNewCurrent(e.getOldCurrent()); // don't allow piston movement on cruising crafts
@@ -161,18 +166,40 @@ public class BlockListener implements Listener {
         if (optCraft.isPresent()) {
             final Craft craft = optCraft.get();
 
-           if (!craft.isNotProcessing())
-               e.setCancelled(true); // prevent pistons on cruising crafts           
+            final CraftStateTracker states = craft.getStateTracker();
+            // prevent pistons on moving crafts, and only on those
+            if (states.isMoving()) {
+                e.setCancelled(true);
+                return;
+            }
             // merge piston extensions to craft if the property is true
-           if (!craft.getCraftProperties().get(PropertyKeys.MERGE_PISTON_EXTENSIONS))
+            if (!craft.getCraftProperties().get(PropertyKeys.MERGE_PISTON_EXTENSIONS))
                 return;
 
-           BitmapHitBox hitBox = new BitmapHitBox();
-           for (Block b : affectedBlocks) {
-               Vector dir = e.getDirection().getDirection();
-               hitBox.add(new MovecraftLocation(b.getX() + dir.getBlockX(), b.getY() + dir.getBlockY(), b.getZ() + dir.getBlockZ()));
-           }
-           craft.setHitBox(craft.getHitBox().union(hitBox));
+            // Only what is not part of the craft yet
+            MutableHitBox missing = new SetHitBox();
+            for (Block b : affectedBlocks) {
+                Vector dir = e.getDirection().getDirection();
+                MovecraftLocation extension = new MovecraftLocation(b.getX() + dir.getBlockX(), b.getY() + dir.getBlockY(), b.getZ() + dir.getBlockZ());
+                if (!craft.getHitBox().contains(extension)) {
+                    missing.add(extension);
+                }
+            }
+            if (missing.isEmpty()) {
+                return;
+            }
+
+            final Optional<CraftStateHandle> shapeState = states.tryAcquire(CraftState.PISTON_MODIFICATION);
+            if (shapeState.isEmpty()) {
+                // The craft is being read right now, the shape can't be changed
+                e.setCancelled(true);
+                return;
+            }
+            try {
+                craft.setHitBox(craft.getHitBox().union(missing));
+            } finally {
+                shapeState.get().release();
+            }
         }
     }
 
@@ -186,7 +213,7 @@ public class BlockListener implements Listener {
             Optional<Craft> optCraft = CraftCache.getCraftAt(location.getWorld(), loc);
             if (optCraft.isPresent()) {
                 final Craft craft = optCraft.get();
-                if (craft.isNotProcessing())
+                if (!craft.getStateTracker().isMoving())
                     return;
 
                 e.setCancelled(true);
@@ -229,7 +256,7 @@ public class BlockListener implements Listener {
         Optional<Craft> optCraft = CraftCache.getCraftAt(location.getWorld(), loc);
         if (optCraft.isPresent()) {
             final Craft craft = optCraft.get();
-            if (craft.isNotProcessing())
+            if (!craft.getStateTracker().isMoving())
                 return;
 
             e.setCancelled(true);

@@ -4,6 +4,7 @@ import com.google.common.base.Functions;
 import com.google.common.collect.Lists;
 import net.countercraft.movecraft.Movecraft;
 import net.countercraft.movecraft.MovecraftLocation;
+import net.countercraft.movecraft.async.AbstractWorker;
 import net.countercraft.movecraft.craft.Craft;
 import net.countercraft.movecraft.craft.CraftManager;
 import net.countercraft.movecraft.craft.SubCraft;
@@ -13,6 +14,7 @@ import net.countercraft.movecraft.craft.type.property.BlockSetProperty;
 import net.countercraft.movecraft.events.CraftDetectEvent;
 import net.countercraft.movecraft.events.CraftGatherAdditionalDetectionStepsEvent;
 import net.countercraft.movecraft.events.CraftPilotEvent;
+import net.countercraft.movecraft.features.status.StatusUpdateTask;
 import net.countercraft.movecraft.localisation.I18nSupport;
 import net.countercraft.movecraft.processing.MovecraftWorld;
 import net.countercraft.movecraft.processing.WorldManager;
@@ -29,6 +31,7 @@ import net.countercraft.movecraft.processing.tasks.detection.validators.NameSign
 import net.countercraft.movecraft.processing.tasks.detection.validators.PilotSignValidator;
 import net.countercraft.movecraft.processing.tasks.detection.validators.SizeValidator;
 import net.countercraft.movecraft.processing.tasks.detection.validators.WaterContactValidator;
+import net.countercraft.movecraft.processing.worker.WorldManagerWorker;
 import net.countercraft.movecraft.sign.AbstractMovecraftSign;
 import net.countercraft.movecraft.sign.CraftSignManager;
 import net.countercraft.movecraft.sign.MovecraftSignRegistry;
@@ -56,12 +59,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedDeque;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.ForkJoinPool;
-import java.util.concurrent.ForkJoinTask;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -104,6 +102,8 @@ public class DetectionTask implements Supplier<Effect> {
     private final Audience audience;
     private final Function<Craft, Effect> postDetection;
     private final Function<@Nullable Craft, Effect> alwaysRunAfter;
+    private volatile Runnable failureCallback;
+    private final java.util.concurrent.atomic.AtomicBoolean failureReported = new java.util.concurrent.atomic.AtomicBoolean();
 
     private final LongAdder size = new LongAdder();
     private final Set<MovecraftLocation> visited = new AtomicLocationSet();
@@ -231,17 +231,57 @@ public class DetectionTask implements Supplier<Effect> {
         return parents;
     }
 
+    /**
+     * Sets a callback which is run (once, on the thread of the task) whenever the detection fails, no matter why:
+     * failed validation, the supplier rejecting the craft, a cancelled detect event or an exception.
+     * It is never run if the detection succeeds.
+     */
+    public DetectionTask withFailureCallback(@Nullable Runnable callback) {
+        this.failureCallback = callback;
+        return this;
+    }
+
+    private void notifyFailure() {
+        final Runnable callback = this.failureCallback;
+        if (callback != null && this.failureReported.compareAndSet(false, true)) {
+            try {
+                callback.run();
+            } catch (RuntimeException exception) {
+                Movecraft.getInstance().getLogger().log(java.util.logging.Level.SEVERE, "Detection failure callback failed", exception);
+            }
+        }
+    }
+
     @Override
     public Effect get() {
+        try {
+            return this.detect();
+        } catch (RuntimeException | Error throwable) {
+            this.notifyFailure();
+            throw throwable;
+        }
+    }
+
+    private Effect detect() {
         final long startTime = System.currentTimeMillis();
         this.audience.sendMessage(Component.text("Starting detection... Please wait..."));
         Movecraft.getInstance().getLogger().info(String.format("Starting detection task for pilot <%s> and type <%s>...", pilot == null ? "NULL" : pilot.getUniqueId(), this.type.getName()));
         frontier();
         if (!illegal.isEmpty()) {
+            this.notifyFailure();
             if (this.alwaysRunAfter != null) {
                 this.alwaysRunAfter.apply(null);
             }
             Movecraft.getInstance().getLogger().info(String.format("Detection task for pilot <%s> FAILED during validation! Illegal size: %d", pilot == null ? "NULL" : pilot.getUniqueId(), illegal.size()));
+            return null;
+        }
+        // Safeguard, someone somehow managed to detect a craft of size 0...
+        if (legal.isEmpty()) {
+            this.notifyFailure();
+            if (this.alwaysRunAfter != null) {
+                this.alwaysRunAfter.apply(null);
+            }
+            Movecraft.getInstance().getLogger().info(String.format("Detection task for pilot <%s> FAILED during validation! Illegal size: %d", pilot == null ? "NULL" : pilot.getUniqueId(), legal.size()));
             return null;
         }
 
@@ -252,6 +292,7 @@ public class DetectionTask implements Supplier<Effect> {
                 (a, b, c, d) -> Result.fail()
         ).validate(visitedMaterials, type, movecraftWorld, pilot) : result;
         if (!result.isSucess()) {
+            this.notifyFailure();
             Component message = result.getMessageComponent();
             if (this.alwaysRunAfter != null)
                 this.alwaysRunAfter.apply(null);
@@ -259,7 +300,7 @@ public class DetectionTask implements Supplier<Effect> {
             return () -> audience.sendMessage(message);
         }
 
-        var hitbox = new BitmapHitBox(legal);
+        var hitbox = new SynchronizedBitmapHitBox(legal);
         var parents = findParents(hitbox);
 
         var supplied = supplier.apply(type, world, pilot, parents);
@@ -271,7 +312,14 @@ public class DetectionTask implements Supplier<Effect> {
             result = Result.failWithMessage(I18nSupport.getInternationalisedString("Detection - Must Be Subcraft"));
         }
 
+        // A subcraft may only use blocks of its parent, it must not take blocks of other crafts or of the world
+        if (result.isSucess() && craft instanceof SubCraft subCraft && subCraft.getParent() != null
+                && !hitbox.difference(subCraft.getParent().getHitBox()).isEmpty()) {
+            result = Result.failWithMessage(I18nSupport.getInternationalisedString("Detection - Failed - Subcraft outside of parent"));
+        }
+
         if (!result.isSucess()) {
+            this.notifyFailure();
             Component message = result.getMessageComponent();
             if (this.alwaysRunAfter != null)
                 this.alwaysRunAfter.apply(craft);
@@ -281,10 +329,13 @@ public class DetectionTask implements Supplier<Effect> {
 
         craft.setAudience(audience);
         craft.setHitBox(hitbox);
-        craft.setFluidLocations(new BitmapHitBox(fluid));
+        craft.setFluidLocations(new SynchronizedBitmapHitBox(fluid));
         craft.setOrigBlockCount(craft.getHitBox().size());
 
         detectSigns(craft);
+
+        calculateAndSetStatusValues(craft);
+
         Set<Effect> additionalEffects = new HashSet<>();
         runAdditionalSteps(craft, additionalEffects);
 
@@ -292,11 +343,13 @@ public class DetectionTask implements Supplier<Effect> {
 
         WorldManager.INSTANCE.executeMain(() -> Bukkit.getPluginManager().callEvent(event));
         if (event.isCancelled()) {
-            Movecraft.getInstance().getLogger().info(String.format("Detection task for pilot <%s> FAILED! DetectEvent was canclled. Message: <%s>", pilot == null ? "NULL" : pilot.getUniqueId(), event.getFailMessage()));
+            this.notifyFailure();
+            Movecraft.getInstance().getLogger().info(String.format("Detection task for pilot <%s> FAILED! DetectEvent was cancelled. Message: <%s>", pilot == null ? "NULL" : pilot.getUniqueId(), event.getFailMessage()));
             return () -> craft.getAudience().sendMessage(Component.text(event.getFailMessage()));
         }
 
         Movecraft.getInstance().getLogger().info(String.format("Finished detection task for pilot <%s>! Time taken: %dms", pilot == null ? "NULL" : pilot.getUniqueId(), System.currentTimeMillis() - startTime));
+        CraftManager.getInstance().addCraftInPostDetection(craft);
         return ((Effect) () -> {
             // Notify player and console
             craft.getAudience().sendMessage(Component.text(String.format(
@@ -326,16 +379,47 @@ public class DetectionTask implements Supplier<Effect> {
         ).andThen(
                 () -> {
                     if (this.alwaysRunAfter != null) {
-                        this.alwaysRunAfter.apply(craft);
+                        try {
+                            this.alwaysRunAfter.apply(craft);
+                        } catch(Exception exception) {
+                            exception.printStackTrace();
+                        }
                     }
                 }
         ).andThen(
                 // Apply post detection effect
                 postDetection.apply(craft)
         ).andThen(
-                // Add craft to CraftManager
-                () -> CraftManager.getInstance().add(craft)
+                // Add craft to CraftManager, unless it was released by the post detection effect already
+                () -> {
+                    if (CraftManager.getInstance().isInPostDetection(craft)) {
+                        CraftManager.getInstance().add(craft);
+                    }
+                }
         );
+    }
+
+    private void calculateAndSetStatusValues(Craft craft) {
+        // Compute datatags for status and throw StatusEvent as Effect
+        final Counter<NamespacedKey> counter = new Counter<>();
+        final HitBox hitBox = craft.getHitBox();
+        // TODO: Is this fast enough?
+        this.materials.entrySet().forEach((entry) -> {
+            int count = 0;
+            for (MovecraftLocation locTmp : entry.getValue()) {
+                if (hitBox.contains(locTmp)) {
+                    count++;
+                }
+            }
+            if (count > 0) {
+                counter.add(entry.getKey(), count);
+            }
+        });
+        final int fireBlocks = counter.get(Material.FIRE.getKey());
+        final int nonNegligable = hitBox.size() - fireBlocks;
+        final int nonNegligableSolid = nonNegligable - this.fluid.size();
+
+        StatusUpdateTask.fillMoveBlockAndFlyBlockDatatags(counter, nonNegligable, nonNegligableSolid, craft);
     }
 
     protected void runAdditionalSteps(final Craft craft, Set<Effect> additionalEffects) {
@@ -344,9 +428,16 @@ public class DetectionTask implements Supplier<Effect> {
         // TODO: Perhaps run these async?
         for (BiFunction<Supplier<Effect>, Craft, Supplier<Effect>> entry : additionalStepsBuilder) {
             final Supplier<Effect> task = entry.apply(this, craft);
-            final Effect effect = task.get();
-            if (effect != null) {
-                additionalEffects.add(effect);
+            if (task != null) {
+                try {
+                    final Effect effect = task.get();
+                    if (effect != null) {
+                        additionalEffects.add(effect);
+                    }
+                } catch(Exception exception) {
+                    Movecraft.getInstance().getLogger().warning("Caught exception during execution of additional detection step of type: <" + task.getClass() + ">!");
+                    exception.printStackTrace();
+                }
             }
         }
         Movecraft.getInstance().getLogger().info(String.format("Finished %d additional detection steps! Time taken: %dms", additionalStepsBuilder.size(), System.currentTimeMillis() - startTime));
@@ -393,17 +484,29 @@ public class DetectionTask implements Supplier<Effect> {
         ConcurrentLinkedQueue<MovecraftLocation> nextFrontier = new ConcurrentLinkedQueue<>();
         currentFrontier.add(startLocation);
         currentFrontier.addAll(type.get(PropertyKeys.DETECTION_DIRECTIONS).stream().map(startLocation::add).collect(Collectors.toList()));
-        int threads = Runtime.getRuntime().availableProcessors();
+
+        WorldManagerWorker worker = WorldManager.INSTANCE.getCurrentWorker();
+        if (worker == null) {
+            throw new IllegalStateException("No WorldManagerWorker for current thread!");
+        }
+//        final int threads = Runtime.getRuntime().availableProcessors();
+        final int threads = worker.getThreadCount();
         while(!currentFrontier.isEmpty() && size.intValue() < type.get(PropertyKeys.MAX_SIZE) + threads) {
-            List<ForkJoinTask<?>> tasks = new ArrayList<>();
+//            List<ForkJoinTask<?>> tasks = new ArrayList<>();
+//            for(int j = 0; j < threads ; j++) {
+//                tasks.add(ForkJoinPool.commonPool().submit(new DetectAction(worker, currentFrontier, nextFrontier)));
+//            }
+            List<CompletableFuture<Void>> tasks = new ArrayList<>();
             for(int j = 0; j < threads ; j++) {
-                tasks.add(ForkJoinPool.commonPool().submit(new DetectAction(currentFrontier, nextFrontier)));
+                tasks.add(
+                        worker.submit(
+                                new DetectAction(worker, currentFrontier, nextFrontier)
+                        )
+                );
             }
 
             for(var task : tasks) {
                 task.join();
-                if(task.getException() != null)
-                    task.getException().printStackTrace();
             }
             currentFrontier = nextFrontier;
             nextFrontier = new ConcurrentLinkedQueue<>();
@@ -415,7 +518,7 @@ public class DetectionTask implements Supplier<Effect> {
         return String.format("DetectionTask{%s:%s:%s}", pilot, type, startLocation);
     }
 
-    private class DetectAction implements Runnable {
+    private class DetectAction extends AbstractWorker<Void> {
         private final ConcurrentLinkedQueue<MovecraftLocation> currentFrontier;
         private final ConcurrentLinkedQueue<MovecraftLocation> nextFrontier;
         private static DetectionPredicate<MovecraftLocation> chain;
@@ -427,13 +530,14 @@ public class DetectionTask implements Supplier<Effect> {
             }
         }
 
-        private DetectAction(ConcurrentLinkedQueue<MovecraftLocation> currentFrontier, ConcurrentLinkedQueue<MovecraftLocation> nextFrontier) {
+        private DetectAction(final WorldManagerWorker worker, ConcurrentLinkedQueue<MovecraftLocation> currentFrontier, ConcurrentLinkedQueue<MovecraftLocation> nextFrontier) {
+            super(worker);
             this.currentFrontier = currentFrontier;
             this.nextFrontier = nextFrontier;
         }
 
         @Override
-        public void run() {
+        public Void callInternally() {
             MovecraftLocation probe;
             BlockSetProperty directionalDependent = type.get(PropertyKeys.DIRECTIONAL_DEPENDENT_MATERIALS);
 
@@ -477,6 +581,7 @@ public class DetectionTask implements Supplier<Effect> {
                     audience.sendMessage(result.getMessageComponent());
                 }
             }
+            return null;
         }
     }
 

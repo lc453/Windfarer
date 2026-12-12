@@ -4,8 +4,6 @@ import net.countercraft.movecraft.craft.Craft;
 import net.countercraft.movecraft.craft.CraftCache;
 import net.countercraft.movecraft.events.CraftFinishMovementEvent;
 import net.countercraft.movecraft.events.CraftPreTranslateEvent;
-import net.countercraft.movecraft.processing.WorldManager;
-import net.countercraft.movecraft.processing.tasks.UpdateBannersTask;
 import net.countercraft.movecraft.util.ContactBlockHelper;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -18,12 +16,6 @@ public class CraftTranslateListener implements Listener {
         Craft craft = event.getCraft();
         if (craft == null) {
             return;
-        }
-
-        // TODO: This thing is super slow, introduce caching of relevant blocks with TrackedLocations
-        UpdateBannersTask task = UpdateBannersTask.createTask(craft);
-        if (task != null) {
-            WorldManager.INSTANCE.submit(task);
         }
 
         if (!event.getOldWorld().equals(craft.getWorld().getUID())) {

@@ -4,6 +4,8 @@ import net.countercraft.movecraft.craft.Craft;
 import net.countercraft.movecraft.craft.type.TypeSafeCraftType;
 import net.countercraft.movecraft.util.MathUtils;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextColor;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.block.Action;
@@ -89,7 +91,7 @@ public abstract class AbstractMovecraftSign {
         this.permissionString = permissionNode;
     }
 
-    // Utility function to retrieve the ident of a a given sign instance
+    // Utility function to retrieve the ident of a given sign instance
     // DO NOT call this for unregistered instances!
     // It is a good idea to cache the return value of this function cause otherwise a loop over all registered sign instances will be necessary
     public static String findIdent(AbstractMovecraftSign instance) {
@@ -210,4 +212,9 @@ public abstract class AbstractMovecraftSign {
         }
         return this.id;
     }
+
+    public TextColor highlightColor() {
+        return NamedTextColor.WHITE;
+    }
+
 }

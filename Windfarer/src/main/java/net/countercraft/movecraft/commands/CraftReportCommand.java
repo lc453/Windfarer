@@ -22,19 +22,19 @@ import net.countercraft.movecraft.util.hitboxes.HitBox;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.World;
+import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.entity.Entity;
 
-import java.lang.reflect.Field;
 import java.util.*;
 
-public class CraftReportCommand {
+public class CraftReportCommand implements IBrigadierCommandHelper {
 
     public static void register(final Commands commands) {
         commands.register(
                 Commands.literal("craftreport")
                         .requires(source -> {
-                            // TODO: Add explicit support for consolesender!
-                            if (!(source.getExecutor() instanceof Entity)) {
+                            // DONE: Add explicit support for consolesender!
+                            if (!(source.getExecutor() instanceof Entity || source.getSender() instanceof ConsoleCommandSender)) {
                                 return false;
                             }
                             if (!source.getSender().hasPermission("movecraft.commands")) {
@@ -83,26 +83,15 @@ public class CraftReportCommand {
         );
     }
 
-    static final Field ARGUMENT_FIELD;
 
-    static {
-        try {
-            ARGUMENT_FIELD = CommandContext.class.getDeclaredField("arguments");
-            ARGUMENT_FIELD.setAccessible(true);
-        } catch (NoSuchFieldException e) {
-            throw new RuntimeException(e);
-        }
-    }
 
     // TODO: Janky, find a better solution!
     static int process(final CommandContext<CommandSourceStack> context) {
-        Map<String, ParsedArgument> arguments;
-        try {
-            arguments = (Map<String, ParsedArgument>) ARGUMENT_FIELD.get(context);
-        } catch(Exception ex) {
-            ex.printStackTrace();
+        Optional<Map<String, ParsedArgument>> optArguments = IBrigadierCommandHelper.arguments(context);
+        if (optArguments.isEmpty()) {
             return -1;
         }
+        final Map<String, ParsedArgument> arguments = optArguments.get();
 
         int page = 1;
         boolean reportSunk = true;
@@ -128,9 +117,12 @@ public class CraftReportCommand {
         }
         if (arguments.containsKey("page")) {
             page = context.getArgument("page", Integer.class);
+            page = Math.abs(page);
+            if (page < 0) {
+                page = 1;
+            }
         }
 
-        final int fPage = page;
         final boolean fReportSunk = reportSunk;
         final boolean fReportDisabled = reportDisabled;
         final boolean fReportNormal = reportNormal;

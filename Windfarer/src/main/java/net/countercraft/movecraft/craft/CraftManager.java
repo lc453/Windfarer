@@ -21,6 +21,7 @@ import net.countercraft.movecraft.Movecraft;
 import net.countercraft.movecraft.MovecraftLocation;
 import net.countercraft.movecraft.craft.controller.directControl.HelmsManManager;
 import net.countercraft.movecraft.craft.type.CraftType;
+import net.countercraft.movecraft.craft.type.PropertyKeys;
 import net.countercraft.movecraft.craft.type.TypeSafeCraftType;
 import net.countercraft.movecraft.events.CraftReleaseEvent;
 import net.countercraft.movecraft.events.CraftSinkEvent;
@@ -56,6 +57,7 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ConcurrentSkipListSet;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -105,6 +107,10 @@ public class CraftManager implements Iterable<Craft>{
     private void loadCraftTypeSettings() throws IOException {
         this.craftTypeMap.clear();
         File craftFileFolder = new File(Movecraft.getInstance().getDataFolder().getAbsolutePath() + "/types");
+
+        // Install base types
+        installBaseTypes(craftFileFolder);
+
         Set<Path> files = Files.find(
                 craftFileFolder.toPath(),
                 Integer.MAX_VALUE,
@@ -122,7 +128,8 @@ public class CraftManager implements Iterable<Craft>{
         Queue<TypeSafeCraftType> loadedTypes = new LinkedList<>();
         while (!queue.isEmpty()) {
             File file = queue.poll();
-            final String name = file.getName().substring(0, file.getName().lastIndexOf('.')).toUpperCase();
+            // Replaces \ with / at the end
+            final String name = file.getAbsolutePath().substring(craftFileFolder.getAbsolutePath().length() + 1, file.getAbsolutePath().lastIndexOf('.')).replace('\\', '/');
             Movecraft.getInstance().getLogger().info(String.format("Loading crafttype file <%s> (type name will be %s>)...", file.getName(), name));
             Optional<TypeSafeCraftType> optTypeSafeCraftType = TypeSafeCraftType.load(file, name, this::getCraftTypeByName, Movecraft.getInstance().getLogger());
 
@@ -130,11 +137,13 @@ public class CraftManager implements Iterable<Craft>{
                 Movecraft.getInstance().getLogger().warning("FAILED to load crafttype file <" + file.getName() + ">! Skipping...");
             } else {
                 final TypeSafeCraftType typeSafeCraftType = optTypeSafeCraftType.get();
-                final TypeSafeCraftType previous = this.craftTypeMap.put(name, typeSafeCraftType);
-                if (previous != null) {
-                    Movecraft.getInstance().getLogger().warning("Overriding crafttype setting with name <" + name + ">! This means there are duplicates!");
-                    loadedTypes.remove(previous);
+
+                this.registerType(name, typeSafeCraftType, loadedTypes::remove);
+                // Allow registering alias's for each type
+                if (typeSafeCraftType.hasInSelfOrAnyParent(PropertyKeys.ALIAS, true, false)) {
+                    this.registerType(typeSafeCraftType.get(PropertyKeys.ALIAS), typeSafeCraftType, (t) -> {});
                 }
+
                 loadedTypes.add(typeSafeCraftType);
             }
         }
@@ -149,6 +158,49 @@ public class CraftManager implements Iterable<Craft>{
             }
         }
         toRemove.forEach(this.craftTypeMap::remove);
+    }
+
+    private void registerType(final String id, final TypeSafeCraftType type, Consumer<TypeSafeCraftType> removeFromLoadListCallback) {
+        final TypeSafeCraftType previous = this.craftTypeMap.put(id.toLowerCase(Locale.ROOT), type);
+
+        if (previous != null) {
+            Movecraft.getInstance().getLogger().warning("Overriding crafttype setting with name <" + id + ">! This means there are duplicates!");
+            removeFromLoadListCallback.accept(previous);
+        }
+    }
+
+    private static void installBaseTypes(File craftFileFolder) {
+        // Check for directory
+        if (craftFileFolder.isDirectory() && craftFileFolder.exists()) {
+            return;
+        }
+        // Try to create directory
+        if (!craftFileFolder.mkdirs()) {
+            Movecraft.getInstance().getLogger().warning("FAILED to create directory<" + craftFileFolder.getPath() + ">! There WILL be errors!");
+            return;
+        }
+        // Install base types
+        final String[] BASE_TYPES = new String[]{
+                "testtype.crafttype",
+                "airship.crafttype",
+                "Airskiff.crafttype",
+                "BigAirskiff.crafttype",
+                "Elevator.crafttype",
+                "LaunchBomb.crafttype",
+                "LaunchTorpedo.crafttype",
+                "MoveTool.crafttype",
+                "Turret.crafttype",
+                "Vehicle.crafttype",
+                "Seaship.crafttype"
+        };
+        Movecraft.getInstance().getLogger().info("Installing <" + BASE_TYPES.length + "> base types...");
+
+        for (String filename : BASE_TYPES) {
+            Movecraft.getInstance().getLogger().info("Installing base type <" + filename + ">...");
+            Movecraft.getInstance().saveResource("types/" + filename, false);
+        }
+
+        Movecraft.getInstance().getLogger().info("Base type installation complete!");
     }
 
     public void reloadCraftTypes() throws IOException {
@@ -387,13 +439,18 @@ public class CraftManager implements Iterable<Craft>{
     }
 
     public TypeSafeCraftType getCraftTypeByName(String ident) {
-        return craftTypeMap.getOrDefault(ident.toUpperCase(), null);
+        return craftTypeMap.getOrDefault(ident.toLowerCase(Locale.ROOT), null);
     }
 
     //region Craft set management
     @NotNull
     public Set<Craft> getCrafts() {
         return Collections.unmodifiableSet(crafts);
+    }
+
+    @NotNull
+    public Collection<PlayerCraft> getPlayerCrafts() {
+        return Collections.unmodifiableCollection(playerCrafts.values());
     }
 
     @NotNull

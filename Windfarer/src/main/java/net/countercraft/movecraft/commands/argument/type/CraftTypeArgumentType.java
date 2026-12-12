@@ -21,7 +21,7 @@ public class CraftTypeArgumentType implements CustomArgumentType.Converted<TypeS
     @Override
     public TypeSafeCraftType convert(String value) throws CommandSyntaxException {
         if (value != null) {
-            TypeSafeCraftType type = CraftManager.getInstance().getCraftTypeByName(value);
+            TypeSafeCraftType type = CraftManager.getInstance().getCraftTypeByName(value.replace('"', ' ').trim());
             return type;
         }
         return null;
@@ -29,7 +29,7 @@ public class CraftTypeArgumentType implements CustomArgumentType.Converted<TypeS
 
     @Override
     public ArgumentType<String> getNativeType() {
-        return StringArgumentType.word();
+        return StringArgumentType.string();
     }
 
     @Override
@@ -37,13 +37,21 @@ public class CraftTypeArgumentType implements CustomArgumentType.Converted<TypeS
         S s = context.getSource();
         Predicate<TypeSafeCraftType> checkFunction;
         if (s instanceof Permissible permissible) {
-            checkFunction = (craftType) -> !craftType.get(PropertyKeys.REQUIRE_PERM_FOR_ASSEMBLY, "") || permissible.hasPermission("movecraft." + craftType.getName().toLowerCase() + ".pilot");
+            checkFunction = (craftType) -> {
+                if (!craftType.get(PropertyKeys.REQUIRE_PERM_FOR_ASSEMBLY, "")) {
+                    return true;
+                }
+                final String permissionNode = craftType.get(PropertyKeys.PERMISSION_NODE_PILOT);
+                return permissionNode.isBlank() || permissible.hasPermission(permissionNode);
+            };
         } else {
             checkFunction = Predicates.alwaysTrue();
         }
         CraftManager.getInstance().getTypesafeCraftTypes().forEach(ct -> {
-            if (checkFunction.test(ct)) {
-                builder.suggest(ct.getName());
+            boolean hasPerm = checkFunction.test(ct);
+            String ctNameLowerCase = ct.getName().toLowerCase();
+            if (hasPerm && ctNameLowerCase.startsWith(builder.getRemainingLowerCase())) {
+                builder.suggest(StringArgumentType.escapeIfRequired(ct.getName()));
             }
         });
         return builder.buildFuture();

@@ -1,5 +1,6 @@
 package net.countercraft.movecraft.craft.type;
 
+import net.countercraft.movecraft.MovecraftLocation;
 import net.countercraft.movecraft.craft.controller.AbstractRotationController;
 import net.countercraft.movecraft.craft.controller.directControl.DirectControlController;
 import net.countercraft.movecraft.craft.controller.rotation.DefaultRotationController;
@@ -22,6 +23,66 @@ public class PropertyKeys {
      */
     public static final PropertyKey<String> NAME =
             register(PropertyKeyTypes.stringPropertyKey(key("general/name"), t -> t.getName()).immutable());
+    public static final PropertyKey<String> ALIAS =
+            register(PropertyKeyTypes.stringPropertyKey(key("general/alias"), t -> "").immutable());
+    public static final PropertyKey<String> SIGN_HEADER =
+            register(PropertyKeyTypes.stringPropertyKey(key("general/sign_header"), t -> t.getName()).immutable());
+    private static final Set<MovecraftLocation> DEFAULT_DETECTION_DIRECTIONS = Set.of(
+            new MovecraftLocation(0, 1, 1),
+            new MovecraftLocation(0, 0, 1),
+            new MovecraftLocation(0, -1, 1),
+            new MovecraftLocation(0, 1, 0),
+            new MovecraftLocation(1, 1 ,0),
+            new MovecraftLocation(1, 0 ,0),
+            new MovecraftLocation(1, -1 ,0),
+            new MovecraftLocation(0, 1, -1),
+            new MovecraftLocation(0, 0, -1),
+            new MovecraftLocation(0, -1, -1),
+            new MovecraftLocation(0, -1, 0),
+            new MovecraftLocation(-1, 1, 0),
+            new MovecraftLocation(-1, 0, 0),
+            new MovecraftLocation(-1, -1, 0)
+    );
+    public static final PropertyKey<Set<MovecraftLocation>> DETECTION_DIRECTIONS =
+            register(
+                    new PropertyKey<Set<MovecraftLocation>>(
+                            key("general/detection_directions"),
+                            t -> new HashSet<>(DEFAULT_DETECTION_DIRECTIONS),
+                            (object, crafttype) -> {
+                                if (object != null) {
+                                    if (object instanceof String string) {
+                                        Optional<MovecraftLocation> optionalMovecraftLocation = MovecraftLocation.tryReadFromString(string);
+                                        if (optionalMovecraftLocation.isPresent()) {
+                                            return Set.of(optionalMovecraftLocation.get());
+                                        }
+                                    } else if (object instanceof List<?> list) {
+                                        Set<MovecraftLocation> result = new HashSet<>();
+                                        for (Object listElement : list) {
+                                            if (listElement instanceof String string) {
+                                                Optional<MovecraftLocation> optionalMovecraftLocation = MovecraftLocation.tryReadFromString(string);
+                                                if (optionalMovecraftLocation.isPresent()) {
+                                                    result.add(optionalMovecraftLocation.get());
+                                                }
+                                            }
+                                        }
+                                        if (!result.isEmpty()) {
+                                            return result;
+                                        }
+                                    }
+                                }
+                                return Set.copyOf(DEFAULT_DETECTION_DIRECTIONS);
+                            },
+                            (set) -> {
+                                List<String> result = new ArrayList<>(set.size());
+                                for (MovecraftLocation movecraftLocation : set) {
+                                    result.add(movecraftLocation.toString());
+                                }
+                                return result;
+                            },
+                            Set::copyOf
+                    )
+            ).immutable();
+
     public static final PropertyKey<Integer> MAX_SIZE =
             register(PropertyKeyTypes.intPropertyKey(key("constraints/size/max")).immutable());
     public static final PropertyKey<Integer> MIN_SIZE =
@@ -30,8 +91,6 @@ public class PropertyKeys {
             register(PropertyKeyTypes.blockSetPropertyKey(key("general/block/allowed")).immutable());
     public static final PropertyKey<PerWorldData<Double>> SPEED =
             register(PropertyKeyTypes.doublePropertyKey(key("movement/speed/speed")).perWorld().immutable());
-    public static final PropertyKey<PerWorldData<Boolean>> REQUIRE_PERM_FOR_ASSEMBLY =
-            register(PropertyKeyTypes.boolPropertyKey(key("require_permission_for_piloting"), true).perWorld().immutable());
     // endregion required base settings
 
     // region block constraints
@@ -145,6 +204,8 @@ public class PropertyKeys {
             register(PropertyKeyTypes.intPropertyKey(
                     key("movement/cruise/vert_skip_blocks"), t -> t.get(CRUISE_SKIP_BLOCKS).get()
             ).perWorld().immutable());
+    public static final PropertyKey<Boolean> ALLOW_WATERLOGGED =
+            register(PropertyKeyTypes.boolPropertyKey(key("constraints/allow_waterlogged"), t -> false).immutable());
     public static final PropertyKey<Boolean> FOCUSED_EXPLOSION =
             register(PropertyKeyTypes.boolPropertyKey(key("movement/collision/explosion/focused"), t -> false).immutable());
     public static final PropertyKey<Boolean> MUST_BE_SUBCRAFT =
@@ -424,6 +485,13 @@ public class PropertyKeys {
                             AbstractRotationController::clone
                     )
             );
+    public static final PropertyKey<Boolean> MODIFY_ENTITY_YAW_ON_ROTATION =
+            register(
+                    PropertyKeyTypes.boolPropertyKey(
+                            key("movement/modify_entity_yaw_on_rotation"),
+                            true
+                    ).immutable()
+            );
     // endregion movement controllers
     // region serialization
     public static final PropertyKey<PerWorldData<Boolean>> SAVE_TO_DISK =
@@ -449,6 +517,21 @@ public class PropertyKeys {
                     false
             ).immutable());
     // endregion fuel
+
+    // region permissions
+    public static final PropertyKey<PerWorldData<Boolean>> REQUIRE_PERM_FOR_ASSEMBLY =
+            register(PropertyKeyTypes.boolPropertyKey(key("permissions/require_permission_for_piloting"), true).perWorld().immutable());
+    public static final PropertyKey<String> PERMISSION_NODE_CREATE =
+            register(PropertyKeyTypes.stringPropertyKey(key("permissions/createpermission"), t -> "movecraft." + t.getName() + ".create").immutable());
+    public static final PropertyKey<String> PERMISSION_NODE_PILOT =
+            register(PropertyKeyTypes.stringPropertyKey(key("permissions/pilot_permission"), t -> "movecraft." + t.getName() + ".pilot").immutable());
+    public static final PropertyKey<String> PERMISSION_NODE_MOVE =
+            register(PropertyKeyTypes.stringPropertyKey(key("permissions/move_permission"), t -> "movecraft." + t.getName() + ".move").immutable());
+    public static final PropertyKey<String> PERMISSION_NODE_ROTATE =
+            register(PropertyKeyTypes.stringPropertyKey(key("permissions/rotate_permission"), t -> "movecraft." + t.getName() + ".rotate").immutable());
+    public static final PropertyKey<String> PERMISSION_NODE_SCUTTLE =
+            register(PropertyKeyTypes.stringPropertyKey(key("permissions/scuttle_permission"), t -> "movecraft." + t.getName() + ".scuttle").immutable());
+    // endregion permissions
 
     public static <T> PropertyKey<T> register(PropertyKey<T> propertyKey) {
         return TypeSafeCraftType.PROPERTY_REGISTRY.register(propertyKey.key(), propertyKey);

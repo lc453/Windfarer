@@ -1,3 +1,5 @@
+import org.gradle.kotlin.dsl.project
+
 plugins {
     `maven-publish`
     id("buildlogic.java-conventions")
@@ -5,36 +7,45 @@ plugins {
     id("io.papermc.hangar-publish-plugin") version "0.1.3"
 }
 
-java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+tasks.withType<JavaCompile>().configureEach {
+    options.release = 21
+}
 
 dependencies {
-    runtimeOnly(project(":windfarer-v1_21_1"))
-    runtimeOnly(project(":windfarer-v1_21_4"))
-    runtimeOnly(project(":windfarer-v1_21_5"))
-    runtimeOnly(project(":windfarer-v1_21_8"))
-    runtimeOnly(project(":windfarer-v1_21_10"))
-    runtimeOnly(project(":windfarer-v1_21_11"))
-    runtimeOnly(project(":windfarer-v26_1_2"))
-    runtimeOnly(project(":windfarer-v26_2"))
     implementation(project(":windfarer-api"))
     compileOnly("org.yaml:snakeyaml:2.0")
 }
+
+val platformProjects = listOf(
+    ":windfarer-v1_21_8",
+    ":windfarer-v1_21_10",
+    ":windfarer-v1_21_11",
+    ":windfarer-v26_1_2",
+    ":windfarer-v26_2",
+    ":windfarer-v26_3",
+)
 
 tasks.shadowJar {
     archiveBaseName.set("Windfarer-${project.version}")
     archiveClassifier.set("")
     archiveVersion.set("")
 
+    dependsOn(
+                platformProjects.map { "$it:jar" }
+    )
+
+    from(
+        platformProjects.map { projectPath ->
+            project(projectPath).layout.buildDirectory.file(
+                "libs/${projectPath.removePrefix(":")}-${project.version}.jar"
+            )
+        }
+    )
+
     dependencies {
         include(project(":windfarer-api"))
-        include(project(":windfarer-v1_21_1"))
-        include(project(":windfarer-v1_21_4"))
-        include(project(":windfarer-v1_21_5"))
-        include(project(":windfarer-v1_21_8"))
-        include(project(":windfarer-v1_21_10"))
-        include(project(":windfarer-v1_21_11"))
-        include(project(":windfarer-v26_1_2"))
-        include(project(":windfarer-v26_2"))
     }
 
     manifest.attributes(
@@ -44,8 +55,6 @@ tasks.shadowJar {
 
 tasks.processResources {
     from(rootProject.file("LICENSE.md"))
-    from(project(":windfarer-datapack").file("build/zip/windfarer-data.zip"))
-    dependsOn(project(":windfarer-datapack").tasks.build)
     filesMatching("*.yml") {
         expand(mapOf("projectVersion" to project.version))
     }
@@ -82,7 +91,7 @@ hangarPublish {
         platforms {
             register(io.papermc.hangarpublishplugin.model.Platforms.PAPER) {
                 jar.set(tasks.shadowJar.flatMap { it.archiveFile })
-                platformVersions.set(listOf("1.21.1", "1.21.4", "1.21.5", "1.21.8", "1.21.10", "1.21.11", "26.1.2", "26.2"))
+                platformVersions.set(listOf("1.21.8", "1.21.10", "1.21.11", "26.1.2", "26.2", "26.3"))
             }
         }
     }

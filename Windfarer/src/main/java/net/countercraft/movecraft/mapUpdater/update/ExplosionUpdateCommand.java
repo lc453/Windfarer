@@ -45,21 +45,20 @@ public class ExplosionUpdateCommand extends UpdateCommand {
             Bukkit.broadcastMessage("Explosion strength: " + explosionStrength + " at " + explosionLocation.toVector().toString());
         }
 
-        this.dewaterlog(explosionLocation, explosionStrength);
-
+        if (Settings.WarheadsDrainWaterloggedBlocks){
+            this.dewaterlog(explosionLocation.add(.5,.5,.5), explosionStrength);
+        }
         this.createExplosion(explosionLocation.add(.5,.5,.5), explosionStrength, incendiary);
     }
 
     private void dewaterlog(Location loc, float explosionPower){
         // Get a hitbox (try for sphere, but settle for cubiod if that's too hard)
         int radius = (int) Math.ceil(explosionPower);
-        System.out.println(radius);
-        System.out.println(loc.getX()+","+loc.getY()+","+loc.getZ());
         for (int i = -1*radius; i <= radius; i++ ){
             for (int j = -1*radius; j <= radius; j++){
                 for (int k = -1*radius; k <= radius; k++)
                 {
-                    if (i*i + j*j + k*k <= radius* radius){
+                    if (i*i + j*j + k*k <= explosionPower * explosionPower){
                         // get location, then get block, then
                         Location testLoc = loc.clone().add(i,j,k);
                         var block = testLoc.getBlock();

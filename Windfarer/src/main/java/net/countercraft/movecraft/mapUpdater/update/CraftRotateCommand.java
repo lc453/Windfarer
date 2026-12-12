@@ -1,5 +1,6 @@
 package net.countercraft.movecraft.mapUpdater.update;
 
+import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
 import com.google.common.collect.Lists;
 import net.countercraft.movecraft.Movecraft;
@@ -25,7 +26,6 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Tag;
 import org.bukkit.block.data.Waterlogged;
-import org.bukkit.block.data.Levelled;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.*;
@@ -76,7 +76,13 @@ public class CraftRotateCommand extends UpdateCommand {
             for (MovecraftLocation location : to) {
                 var toMoveBlock = location.toBukkit(craft.getWorld()).getBlock();
                 var data = toMoveBlock.getBlockData();
-                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock)) && !disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
+                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
+                    if (disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))){
+                        if (!craft.getCraftProperties().get(PropertyKeys.BLOCKED_BY_WATER) && (location.getY() <= craft.getCraftProperties().get(PropertyKeys.STATIC_WATER_LEVEL, craft.getWorld()))){
+                            craft.getPhaseBlocks().put(location.toBukkit(craft.getWorld()), Material.WATER.createBlockData());
+                        }
+                        continue;
+                    }
                     craft.getPhaseBlocks().put(location.toBukkit(craft.getWorld()), data);
                 }
             }
@@ -137,6 +143,12 @@ public class CraftRotateCommand extends UpdateCommand {
                 if (!passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
                     continue;
                 }
+                if (disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
+                    if (!craft.getCraftProperties().get(PropertyKeys.BLOCKED_BY_WATER) && (location.getY() <= craft.getCraftProperties().get(PropertyKeys.STATIC_WATER_LEVEL, craft.getWorld()))){
+                        craft.getPhaseBlocks().put(location.toBukkit(craft.getWorld()), Material.WATER.createBlockData());
+                    }
+                    continue;
+                }
                 craft.getPhaseBlocks().put(location.toBukkit(craft.getWorld()), data);
             }
 
@@ -167,12 +179,15 @@ public class CraftRotateCommand extends UpdateCommand {
 
             for (MovecraftLocation location : interior) {
                 Location bukkit = location.toBukkit(craft.getWorld());
-                var toMoveBlock = bukkit.getBlock();
+                var toMoveBlock = location.toBukkit(craft.getWorld()).getBlock();
                 var data = toMoveBlock.getBlockData();
-                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock)) && !disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
-                    if (data instanceof Waterlogged waterlog && waterlog.isWaterlogged() && (data instanceof Levelled levelled && levelled.getLevel() > 0)) {
+                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
+                    if (disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))){
+                        if (!craft.getCraftProperties().get(PropertyKeys.BLOCKED_BY_WATER) && (location.getY() <= craft.getCraftProperties().get(PropertyKeys.STATIC_WATER_LEVEL, craft.getWorld()))){
+                            craft.getPhaseBlocks().put(location.toBukkit(craft.getWorld()), Material.WATER.createBlockData());
+                        }
                         continue;
-                    }           
+                    }
                     craft.getPhaseBlocks().put(bukkit, data);
                     handler.setBlockFast(bukkit, Material.AIR.createBlockData());
 
@@ -206,6 +221,7 @@ public class CraftRotateCommand extends UpdateCommand {
                 new BitmapHitBox(this.craft.getHitBox())
         ));
     }
+    
     private void dewaterlog(){
         final int minX = craft.getHitBox().getMinX();
         final int maxX = craft.getHitBox().getMaxX();
@@ -265,7 +281,6 @@ public class CraftRotateCommand extends UpdateCommand {
         }
         return hull;
     }
-
 
     private void sendSignEvents() {
         SignListener.INSTANCE.processSignTranslation(craft, true);

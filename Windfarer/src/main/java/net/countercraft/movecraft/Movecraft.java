@@ -17,10 +17,7 @@
 
 package net.countercraft.movecraft;
 
-import io.papermc.paper.command.brigadier.Commands;
 import io.papermc.paper.datapack.Datapack;
-import io.papermc.paper.plugin.lifecycle.event.LifecycleEventManager;
-import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import net.countercraft.movecraft.async.AsyncManager;
 import net.countercraft.movecraft.commands.*;
 import net.countercraft.movecraft.config.Settings;
@@ -32,10 +29,8 @@ import net.countercraft.movecraft.craft.type.ConfiguredSound;
 import net.countercraft.movecraft.craft.type.RequiredBlockEntry;
 import net.countercraft.movecraft.craft.type.TypeSafeCraftType;
 import net.countercraft.movecraft.craft.type.property.NamespacedKeyToDoubleProperty;
-import net.countercraft.movecraft.features.contacts.ContactsCommand;
 import net.countercraft.movecraft.features.contacts.ContactsManager;
 import net.countercraft.movecraft.features.contacts.ContactsSign;
-import net.countercraft.movecraft.features.contacts.IgnoreContactCommand;
 import net.countercraft.movecraft.features.directControl.slot.BlockInteractDirectControlSlot;
 import net.countercraft.movecraft.features.directControl.slot.CommandDirectControlSlot;
 import net.countercraft.movecraft.features.directControl.slot.DefaultDirectControlSlot;
@@ -52,13 +47,10 @@ import net.countercraft.movecraft.util.Tags;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.configuration.serialization.ConfigurationSerialization;
-import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.IOException;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -105,6 +97,7 @@ public class Movecraft extends JavaPlugin {
         Settings.ReleaseOnDeath = getConfig().getBoolean("ReleaseOnDeath", false);
         Settings.ManOverboardCooldown = getConfig().getInt("ManoverboardCooldown", 30);
         Settings.suppressRedstoneEventOnMovingCrafts = getConfig().getBoolean("SuppressRedstoneEventsOnMovingCrafts", true);
+        Settings.WarheadsDrainWaterloggedBlocks = getConfig().getBoolean("WarheadsDrainWaterloggedBlocks", false);
 
         Settings.displayBlockLists = getConfig().getBoolean("DisplayBlockLists", false);
         Settings.displayBlockListsAtlasName = getConfig().getString("DisplayBlockListsAtlasName", "minecraft:blocks");
@@ -187,7 +180,6 @@ public class Movecraft extends JavaPlugin {
         asyncManager.runTaskTimer(this, 0, 1);
         MapUpdateManager.getInstance().runTaskTimer(this, 0, 1);
 
-
         CraftManager.initialize(datapackInitialized);
         // TODO: Can this run asynchronously? Probably not
         Bukkit.getScheduler().runTaskTimer(this, WorldManager.INSTANCE::run, 0,1);
@@ -196,23 +188,7 @@ public class Movecraft extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new InteractListener(), this);
         getServer().getPluginManager().registerEvents(new DirectControlInteractListener(), this);
 
-        getCommand("movecraft").setExecutor(new MovecraftCommand());
-        getCommand("release").setExecutor(new ReleaseCommand());
-        getCommand("manoverboard").setExecutor(new ManOverboardCommand());
-        getCommand("scuttle").setExecutor(new ScuttleCommand());
-        getCommand("crafttype").setExecutor(new CraftTypeCommand());
-        getCommand("craftinfo").setExecutor(new CraftInfoCommand());
-
-        LifecycleEventManager<Plugin> manager = this.getLifecycleManager();
-        manager.registerEventHandler(LifecycleEvents.COMMANDS, event -> {
-            final Commands commands = event.registrar();
-
-            PilotCommand.register(commands);
-            RotateCommand.register(commands);
-            CruiseCommand.register(commands);
-            CraftReportCommand.register(commands);
-            ToggleDirectControl.register(commands);
-        });
+//        getCommand("crafttype").setExecutor(new CraftTypeCommand());
 
         // Naming scheme: If it has parameters, append a double colon except if it is a subcraft
         // Parameters follow on the following lines
@@ -256,8 +232,6 @@ public class Movecraft extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new CraftTypeListener(), this);
         getServer().getPluginManager().registerEvents(new CraftTranslateListener(), this);
         getServer().getPluginManager().registerEvents(new WorldListener(), this);
-        getCommand("contacts").setExecutor(new ContactsCommand());
-        getCommand("ignorecontact").setExecutor(new IgnoreContactCommand());
 
         var statusManager = new StatusManager();
         statusManager.runTaskTimerAsynchronously(this, 0, 1);
@@ -361,61 +335,15 @@ public class Movecraft extends JavaPlugin {
         saveDefaultConfig();
 
         TypeSafeCraftType.init();
+
+        if (!this.isDatapackEnabled()) {
+            logger.severe("Failed to automatically load windfarer datapack. Check if it exists.");
+            this.setEnabled(false);
+        }
     }
 
     private boolean initializeDatapack() {
-        File datapackDirectory = null;
-        for(var world : getServer().getWorlds()) {
-            datapackDirectory = new File(world.getWorldFolder(), "datapacks");
-            if(datapackDirectory.exists())
-                break;
-        }
-        if(datapackDirectory == null) {
-            logger.severe("Failed to initialize Movecraft data pack due to first time world initialization.");
-            return false;
-        }
-        if(!datapackDirectory.exists()) {
-            logger.info("Creating a datapack directory at " + datapackDirectory.getPath());
-            if(!datapackDirectory.mkdir()) {
-                logger.severe("Failed to create datapack directory!");
-                return false;
-            }
-        }
-        else if(new File(datapackDirectory, "movecraft-data.zip").exists()) {
-            logger.warning("Conflicting datapack already exists in " + datapackDirectory.getPath() + ". If you would like to regenerate the datapack, delete the existing one.");
-            return false;
-        }
-        if(!datapackDirectory.canWrite()) {
-            logger.warning("Missing permissions to write to world directory.");
-            return false;
-        }
-
-        try(var stream = new FileOutputStream(new File(datapackDirectory, "movecraft-data.zip"));
-                var pack = getResource("movecraft-data.zip")) {
-            if(pack == null) {
-                logger.severe("No internal datapack found, report this.");
-                return false;
-            }
-            pack.transferTo(stream);
-        }
-        catch(IOException e) {
-            e.printStackTrace();
-            return false;
-        }
-        logger.info("Saved default Movecraft datapack.");
-
-        getServer().dispatchCommand(getServer().createCommandSender(response -> {}), "datapack list"); // list datapacks to trigger the server to check
-        for (Datapack datapack : getServer().getDatapackManager().getPacks()) {
-            if (!datapack.getName().equals("file/movecraft-data.zip"))
-                continue;
-
-            if (!datapack.isEnabled()) {
-                datapack.setEnabled(true);
-                logger.info("Datapack enabled.");
-            }
-            break;
-        }
-
+        // Logic handled in PluginBootstrap now!
         if (!isDatapackEnabled()) {
             logger.severe("Failed to automatically load movecraft datapack. Check if it exists.");
             setEnabled(false);
@@ -425,13 +353,15 @@ public class Movecraft extends JavaPlugin {
     }
 
     private boolean isDatapackEnabled() {
-        getServer().dispatchCommand(getServer().createCommandSender(response -> {}), "datapack list"); // list datapacks to trigger the server to check
-        for (Datapack datapack : getServer().getDatapackManager().getPacks()) {
-            if (!datapack.getName().equals("file/movecraft-data.zip"))
-                continue;
-
-            return datapack.isEnabled();
+        Datapack pack = this.getServer().getDatapackManager().getPack(getPluginMeta().getName() + "/provided");
+        if (pack != null) {
+            if (pack.isEnabled()) {
+                return true;
+            } else {
+                return false;
+            }
         }
+        logger.severe("Datapack not found!");
         return false;
     }
 

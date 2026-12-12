@@ -19,6 +19,7 @@ import net.countercraft.movecraft.util.MathUtils;
 import net.countercraft.movecraft.util.NamespacedIDUtil;
 import net.countercraft.movecraft.util.Tags;
 import net.countercraft.movecraft.util.hitboxes.*;
+import net.countercraft.movecraft.util.NamespacedIDUtil;
 import org.bukkit.*;
 import org.bukkit.block.data.Waterlogged;
 import org.bukkit.block.data.Levelled;
@@ -59,8 +60,7 @@ public class CraftTranslateCommand extends UpdateCommand {
         World oldWorld = craft.getWorld();
         final BlockSetProperty passthroughBlocks = new BlockSetProperty(
                 craft.getCraftProperties().get(PropertyKeys.PASSTHROUGH_BLOCKS));
-        final BlockSetProperty disintegrateBlocks = new BlockSetProperty(
-                craft.getCraftProperties().get(PropertyKeys.DISINTEGRATE_BLOCKS));
+        final BlockSetProperty disintegrateBlocks = new BlockSetProperty(craft.getCraftProperties().get(PropertyKeys.DISINTEGRATE_BLOCKS));
         if (craft instanceof SinkingCraft) {
             passthroughBlocks.addEnumSet(Tags.FLUID);
             passthroughBlocks.addTag(Tag.LEAVES);
@@ -81,9 +81,15 @@ public class CraftTranslateCommand extends UpdateCommand {
             final Set<MovecraftLocation> to = Sets.difference(craft.getHitBox().asSet(), originalLocations.asSet());
             //place phased blocks
             for (MovecraftLocation location : to) {
-                var toMoveBlock = location.toBukkit(world).getBlock();
+                var toMoveBlock = location.toBukkit(craft.getWorld()).getBlock();
                 var data = toMoveBlock.getBlockData();
-                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock)) && !disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
+                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
+                    if (disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))){
+                        if (!craft.getCraftProperties().get(PropertyKeys.BLOCKED_BY_WATER) && (location.getY() <= craft.getCraftProperties().get(PropertyKeys.STATIC_WATER_LEVEL, world))){
+                            craft.getPhaseBlocks().put(location.toBukkit(world), Material.WATER.createBlockData());
+                        }
+                        continue;
+                    }
                     craft.getPhaseBlocks().put(location.toBukkit(world), data);
                 }
             }
@@ -124,10 +130,16 @@ public class CraftTranslateCommand extends UpdateCommand {
 
             final WorldHandler handler = Movecraft.getInstance().getWorldHandler();
             for (MovecraftLocation location : failed) {
-                var toMoveBlock = location.toBukkit(world).getBlock();
+                var toMoveBlock = location.toBukkit(craft.getWorld()).getBlock();
                 var data = toMoveBlock.getBlockData();
                 if (!passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock)))
                     continue;
+                if (disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
+                    if (!craft.getCraftProperties().get(PropertyKeys.BLOCKED_BY_WATER) && (location.getY() <= craft.getCraftProperties().get(PropertyKeys.STATIC_WATER_LEVEL, world))){
+                        craft.getPhaseBlocks().put(location.toBukkit(world), Material.WATER.createBlockData());
+                    }
+                    continue;
+                }
 
                 craft.getPhaseBlocks().put(location.toBukkit(world), data);
             }
@@ -170,10 +182,13 @@ public class CraftTranslateCommand extends UpdateCommand {
 
             for (MovecraftLocation location : failed) {
                 Location bukkit = location.toBukkit(oldWorld);
-                var toMoveBlock = bukkit.getBlock();
+                var toMoveBlock = location.toBukkit(craft.getWorld()).getBlock();
                 var data = toMoveBlock.getBlockData();
-                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock)) && !disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
-                    if (data instanceof Waterlogged waterlog && waterlog.isWaterlogged() && (data instanceof Levelled levelled && levelled.getLevel() > 0)) {
+                if (passthroughBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))) {
+                    if (disintegrateBlocks.contains(NamespacedIDUtil.getBlockID(toMoveBlock))){
+                        if (!craft.getCraftProperties().get(PropertyKeys.BLOCKED_BY_WATER) && (location.getY() <= craft.getCraftProperties().get(PropertyKeys.STATIC_WATER_LEVEL, world))){
+                            craft.getPhaseBlocks().put(location.toBukkit(world), Material.WATER.createBlockData());
+                        }
                         continue;
                     }
                     craft.getPhaseBlocks().put(bukkit, data);

@@ -1,6 +1,23 @@
 parent: ""
 movecraft:
   general:
+    #alias: "test"
+    #sign_header: "testcraft"
+    #detection_directions:
+    #  - "(0,1,1)"
+    #  - "(0,0,1)"
+    #  - "(0,-1,1)"
+    #  - "(0,1,0)"
+    #  - "(1,1,0)"
+    #  - "(1,0,0)"
+    #  - "(1,-1,0)"
+    #  - "(0,1,-1)"
+    #  - "(0,0,-1)"
+    #  - "(0,-1,-1)"
+    #  - "(0,-1,0)"
+    #  - "(-1,1,0)"
+    #  - "(-1,0,0)"
+    #  - "(-1,-1,0)"
     name: ""
     block:
       allowed:
@@ -323,3 +340,17 @@ movecraft-tte-additions:
     - Ultrairship
     - GigAirship
   #Warheads
+#Cannons:
+#  mass:
+#    min: 1
+#    max: 2
+#    excluded:
+#      - someCannonDesign1
+#      - someCannonDesign2
+#  use_ship_angles: true
+#  cannon_constraints:
+#    - ==: CannonsRevamped_CannonTypeConstraint
+#      cannonTypes:
+#        - someCannnonDesignAffectedByThisConstraint
+#      min: 1
+#      max: 2
